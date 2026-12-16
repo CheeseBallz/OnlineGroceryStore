@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "736164700723",
+    "project_id": "onlicerystore-7862c",
+    "storage_bucket": "onlicerystore-7862c.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:736164700723:android:b5424fd472d84214957946",
+        "android_client_info": {
+          "package_name": "com.example.onlinegrocerystore"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBZiJIA7durS4yrPQajU3cHOv_LP8t-Gqc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

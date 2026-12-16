@@ -1,0 +1,64 @@
+rules_version = '2';
+
+// Online Grocery Store - Cloud Firestore security rules.
+//
+// Collections used by the app:
+//   users/{uid}        profile written at sign-up
+//   orders/{autoId}    one locked order document per checkout
+//   complaints/{autoId} support complaints / queries
+//
+// Deploy with:  firebase deploy --only firestore
+// (or paste into Firebase Console -> Firestore Database -> Rules -> Publish)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ------------------------------------------------------------------
+    // users/{uid}
+    // A signed-in user can read, create and update ONLY their own profile.
+    // Deletion is never allowed from the client.
+    // ------------------------------------------------------------------
+    match /users/{uid} {
+      allow read, create, update: if request.auth != null
+        && request.auth.uid == uid;
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // orders/{orderId}
+    // Create: only a signed-in user, only for themselves, only as "locked".
+    // Read:   only the owner can read their own orders.
+    // Update/Delete: always denied -> a saved order can never be changed.
+    // ------------------------------------------------------------------
+    match /orders/{orderId} {
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'locked';
+      allow read: if request.auth != null
+        && resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // complaints/{complaintId}
+    // Create: only a signed-in user, with their own uid, and text must be
+    //         a string of 1..100 characters.
+    // Read/Update/Delete: denied for all clients (no support-desk UI in scope).
+    // ------------------------------------------------------------------
+    match /complaints/{complaintId} {
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() >= 1
+        && request.resource.data.text.size() <= 100;
+      allow read, update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Everything else is denied.
+    // ------------------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
