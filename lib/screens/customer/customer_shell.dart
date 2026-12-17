@@ -60,6 +60,8 @@ class _CustomerShellState extends State<CustomerShell>
   late int _index;
   late final PageController _pageController;
   int? _programmaticTargetPage;
+  int? _previewTab;
+  double? _dragOriginPage;
   final TextEditingController _shopSearchController = TextEditingController();
   final FocusNode _shopSearchFocus = FocusNode();
   String _shopCategory = 'All';
@@ -193,6 +195,52 @@ class _CustomerShellState extends State<CustomerShell>
       return;
     }
     _applyMainTab(page, dismissFocus: true);
+  }
+
+  void _setPreviewTab(int? tab) {
+    if (_previewTab == tab) {
+      return;
+    }
+    setState(() => _previewTab = tab);
+  }
+
+  bool _handlePageScroll(ScrollNotification notification) {
+    if (notification.depth != 0 ||
+        notification.metrics.axis != Axis.horizontal) {
+      return false;
+    }
+    final metrics = notification.metrics;
+    if (metrics.viewportDimension <= 0) {
+      return false;
+    }
+    final page = metrics.pixels / metrics.viewportDimension;
+    if (notification is ScrollStartNotification) {
+      _dragOriginPage = notification.dragDetails != null ? page : null;
+      if (notification.dragDetails == null) {
+        _setPreviewTab(null);
+      }
+    } else if (notification is ScrollUpdateNotification) {
+      final origin = _dragOriginPage;
+      if (origin == null) {
+        return false;
+      }
+      final offset = page - origin;
+      if (offset.abs() <= 0.01) {
+        _setPreviewTab(null);
+        return false;
+      }
+      final candidate = offset > 0 ? origin.round() + 1 : origin.round() - 1;
+      _setPreviewTab(
+        candidate == CustomerShell.homeTab ||
+                candidate == CustomerShell.profileTab
+            ? candidate
+            : null,
+      );
+    } else if (notification is ScrollEndNotification) {
+      _dragOriginPage = null;
+      _setPreviewTab(null);
+    }
+    return false;
   }
 
   Future<void> _animatePageTo(int page) async {
@@ -357,26 +405,30 @@ class _CustomerShellState extends State<CustomerShell>
         body: IndexedStack(
           index: _index == CustomerShell.shopPage ? 1 : 0,
           children: [
-            PageView(
-              controller: _pageController,
-              onPageChanged: _handlePageChanged,
-              children: [
-                for (
-                  var i = CustomerShell.homeTab;
-                  i <= CustomerShell.profileTab;
-                  i++
-                )
-                  _KeepAliveTab(
-                    key: ValueKey<int>(i),
-                    child: HeroMode(
-                      enabled: _index == i,
-                      child: TickerMode(
+            NotificationListener<ScrollNotification>(
+              onNotification: _handlePageScroll,
+              child: PageView(
+                controller: _pageController,
+                physics: const BouncingScrollPhysics(),
+                onPageChanged: _handlePageChanged,
+                children: [
+                  for (
+                    var i = CustomerShell.homeTab;
+                    i <= CustomerShell.profileTab;
+                    i++
+                  )
+                    _KeepAliveTab(
+                      key: ValueKey<int>(i),
+                      child: HeroMode(
                         enabled: _index == i,
-                        child: _buildTab(i),
+                        child: TickerMode(
+                          enabled: _index == i || _previewTab == i,
+                          child: _buildTab(i),
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
             HeroMode(
               enabled: _index == CustomerShell.shopPage,

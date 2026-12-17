@@ -457,7 +457,7 @@ by Firebase CLI upload. If Firebase CLI asks to enable required APIs
 - [ ] `android/app/google-services.json` exists.
 - [ ] `flutter doctor` shows Android toolchain OK and `flutter devices` lists an emulator
       or physical phone.
-- [ ] `flutter pub get`, `flutter analyze` and `flutter test` are clean (**85 tests**).
+- [ ] `flutter pub get`, `flutter analyze` and `flutter test` are clean (**93 tests**).
 - [ ] ORS API key is ready and passed with `--dart-define=ORS_API_KEY=...` (optional:
       without it the app uses keyless OSRM + Nominatim routing/reverse/search).
 - [ ] Starter catalog seeded by admin (or products added manually in `products`).

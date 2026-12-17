@@ -22,8 +22,8 @@ It expands the CS-281 C++ console project into:
 ## Current status
 
 - `flutter analyze`: **No issues found**
-- `flutter test`: **87 tests passed** (unit/service tests + widget checkout,
-  swipe/nav, complaint detail and login tests)
+- `flutter test`: **93 tests passed** (unit/service tests + widget checkout,
+  swipe/nav, motion polish, complaint detail and login tests)
 - Firebase project: `onlicerystore-7862c`
 - `firestore.rules`: **deployed to `onlicerystore-7862c` on 2026-12-17** with
   `firebase deploy --only firestore:rules`; the rules include the
@@ -100,10 +100,15 @@ It expands the CS-281 C++ console project into:
   stretch/vertical squash motion. The five main tabs live in a `PageView`:
   swiping left/right changes pages and keeps the nav selection/knob in sync,
   while tapping a tab animates the same page view. Shop remains a separate
-  overlay with no swipe. Scrollable customer tabs reserve bottom clearance
-  using the real safe-area inset, so content, the Cart totals/Proceed panel and
-  the Shop floating cart bar are never covered; the knob is hidden on the Shop
-  page.
+  overlay with no swipe. Overscrolling before Home or past Profile rubberbands
+  with the drag and springs back without changing tabs. Home plays a top-down
+  feathered mask reveal and Profile stages outer containers before inner content
+  with a small overshoot on every visit; the order-success badge pulses once
+  with a single fading ring after pop-in. All motion respects reduced-motion
+  settings and data refreshes do not replay it. Scrollable customer tabs reserve
+  bottom clearance using the real safe-area inset, so content, the Cart
+  totals/Proceed panel and the Shop floating cart bar are never covered; the
+  knob is hidden on the Shop page.
 - On entering the customer shell, Android 13+/iOS notification permission is
   requested once if not determined. Profile shows notification status with
   **Turn on** / **Settings** actions. Device FCM tokens are stored at
@@ -592,7 +597,7 @@ flutter analyze
 flutter test
 ```
 
-The suite uses fakes and never touches real Firebase. Current result: **85
+The suite uses fakes and never touches real Firebase. Current result: **93
 tests passed**.
 
 | Test file | Covers |
@@ -609,6 +614,8 @@ tests passed**.
 | `role_service_test.dart` | pending access, approval writes role/request, reject + reapply, disable both docs, approved rider stream, live `watchAccess` transition |
 | `route_service_test.dart` | current `api.heigit.org` Pelias reverse + ORS directions URLs, response parsing, missing-key block, keyless OSRM/Nominatim fallback, Pelias/Nominatim place search and friendly failures |
 | `admin_complaints_test.dart` | displayed complaint numbering (`#1`, `#2`, …), resolving on independent detail page, resolved-filter renumbering |
+| `customer_shell_test.dart` | horizontal swipe/nav sync, first/last-tab rubberband bounce and spring-back, Home mask replay/data-refresh hold, staged Profile replay/no-refresh hold, reduced-motion shortcuts |
+| `order_success_motion_test.dart` | one-shot check-badge pulse and soft ring after pop-in, reduced-motion skip |
 
 ## Known limitations and assumptions
 

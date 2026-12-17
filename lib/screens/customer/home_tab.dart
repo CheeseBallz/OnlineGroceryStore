@@ -14,6 +14,7 @@ import '../../theme/category_style.dart';
 import '../../theme/layout_metrics.dart';
 import '../../widgets/app_card.dart';
 import '../../widgets/bump_badge.dart';
+import '../../widgets/motion.dart';
 import '../../widgets/order_details.dart';
 import '../../widgets/product_card.dart';
 import '../../widgets/skeletons.dart';
@@ -46,9 +47,49 @@ class HomeTab extends StatefulWidget {
   State<HomeTab> createState() => _HomeTabState();
 }
 
-class _HomeTabState extends State<HomeTab> {
+class _HomeTabState extends State<HomeTab> with SingleTickerProviderStateMixin {
+  static const double _revealFeather = 0.18;
+
+  late final AnimationController _revealController;
+  bool _revealActive = false;
   String? _uid;
   Stream<List<Order>>? _ordersStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _revealController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 700),
+      value: 1,
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final active = TickerMode.valuesOf(context).enabled;
+    if (active && !_revealActive) {
+      _playReveal();
+    } else if (prefersReducedMotion(context) && _revealController.value < 1) {
+      _revealController.value = 1;
+    }
+    _revealActive = active;
+  }
+
+  void _playReveal() {
+    if (prefersReducedMotion(context)) {
+      _revealController.value = 1;
+      return;
+    }
+    _revealController.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _revealController.dispose();
+    super.dispose();
+  }
 
   Order? _firstActive(List<Order>? orders) {
     if (orders == null) {
@@ -102,89 +143,126 @@ class _HomeTabState extends State<HomeTab> {
     }
     final previewProducts = products.take(6).toList();
 
-    return ColoredBox(
-      color: AppColors.background,
-      child: CustomScrollView(
-        physics: const BouncingScrollPhysics(),
-        slivers: [
-          SliverToBoxAdapter(
-            child: _HomeHeader(
-              profile: widget.profile,
-              profileLoading: widget.profileLoading,
-              hasActiveOrder: activeOrder != null,
-              onSearchTap: widget.onSearchTap,
-              onOpenOrders: widget.onOpenOrders,
-              onOpenProfile: widget.onOpenProfile,
-            ),
-          ),
-          if (activeOrder != null)
+    return AnimatedBuilder(
+      key: const ValueKey('home-reveal'),
+      animation: _revealController,
+      builder: (context, child) {
+        if (_revealController.value >= 1) {
+          return child!;
+        }
+        return ShaderMask(
+          key: const ValueKey('home-reveal-mask'),
+          blendMode: BlendMode.dstIn,
+          shaderCallback: _revealShader,
+          child: child,
+        );
+      },
+      child: ColoredBox(
+        color: AppColors.background,
+        child: CustomScrollView(
+          physics: const BouncingScrollPhysics(),
+          slivers: [
             SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: _LiveOrderCard(
-                  order: activeOrder,
-                  onTap: () => showOrderTrackingSheet(context, activeOrder),
+              child: _HomeHeader(
+                profile: widget.profile,
+                profileLoading: widget.profileLoading,
+                hasActiveOrder: activeOrder != null,
+                onSearchTap: widget.onSearchTap,
+                onOpenOrders: widget.onOpenOrders,
+                onOpenProfile: widget.onOpenProfile,
+              ),
+            ),
+            if (activeOrder != null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: _LiveOrderCard(
+                    order: activeOrder,
+                    onTap: () => showOrderTrackingSheet(context, activeOrder),
+                  ),
                 ),
               ),
-            ),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                16,
-                activeOrder != null ? 12 : 16,
-                16,
-                0,
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  activeOrder != null ? 12 : 16,
+                  16,
+                  0,
+                ),
+                child: _PromoBanner(onTap: widget.onOpenShop),
               ),
-              child: _PromoBanner(onTap: widget.onOpenShop),
             ),
-          ),
-          if (categories.isNotEmpty) ...[
+            if (categories.isNotEmpty) ...[
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 22, 16, 10),
+                sliver: SliverToBoxAdapter(
+                  child: SectionHeader(
+                    title: 'Shop by category',
+                    actionLabel: 'See all',
+                    onAction: widget.onOpenShop,
+                  ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 92,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: categories.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 10),
+                    itemBuilder: (context, index) {
+                      final category = categories[index];
+                      return _CategoryTile(
+                        category: category,
+                        onTap: () => widget.onOpenCategory(category),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 22, 16, 10),
+              padding: const EdgeInsets.fromLTRB(16, 22, 16, 12),
               sliver: SliverToBoxAdapter(
                 child: SectionHeader(
-                  title: 'Shop by category',
+                  title: 'Fresh picks',
                   actionLabel: 'See all',
                   onAction: widget.onOpenShop,
                 ),
               ),
             ),
+            ..._buildProductSlivers(context, catalog, previewProducts),
             SliverToBoxAdapter(
-              child: SizedBox(
-                height: 92,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  itemCount: categories.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 10),
-                  itemBuilder: (context, index) {
-                    final category = categories[index];
-                    return _CategoryTile(
-                      category: category,
-                      onTap: () => widget.onOpenCategory(category),
-                    );
-                  },
-                ),
-              ),
+              child: SizedBox(height: customerNavInset(context) + 24),
             ),
           ],
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 22, 16, 12),
-            sliver: SliverToBoxAdapter(
-              child: SectionHeader(
-                title: 'Fresh picks',
-                actionLabel: 'See all',
-                onAction: widget.onOpenShop,
-              ),
-            ),
-          ),
-          ..._buildProductSlivers(context, catalog, previewProducts),
-          SliverToBoxAdapter(
-            child: SizedBox(height: customerNavInset(context) + 24),
-          ),
-        ],
+        ),
       ),
     );
+  }
+
+  Shader _revealShader(Rect bounds) {
+    final t = _revealController.value.clamp(0.0, 1.0);
+    if (t <= 0) {
+      return const LinearGradient(
+        colors: [Colors.transparent, Colors.transparent],
+      ).createShader(bounds);
+    }
+    if (t >= 1) {
+      return const LinearGradient(colors: [Colors.white, Colors.white])
+          .createShader(bounds);
+    }
+    final front = -_revealFeather + (1 + _revealFeather * 2) * t;
+    final start = (front - _revealFeather).clamp(0.0, 1.0);
+    final end = (front + _revealFeather).clamp(0.0, 1.0);
+    return LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: const [Colors.white, Colors.transparent],
+      stops: [start, end],
+    ).createShader(bounds);
   }
 
   List<Widget> _buildProductSlivers(

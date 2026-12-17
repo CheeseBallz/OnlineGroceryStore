@@ -9,53 +9,19 @@ import 'package:onlinegrocerystore/providers/auth_provider.dart';
 import 'package:onlinegrocerystore/providers/cart_provider.dart';
 import 'package:onlinegrocerystore/providers/catalog_provider.dart';
 import 'package:onlinegrocerystore/screens/customer/customer_shell.dart';
+import 'package:onlinegrocerystore/screens/customer/profile_tab.dart';
 import 'package:onlinegrocerystore/services/auth_service.dart';
 import 'package:onlinegrocerystore/services/catalog_service.dart';
 import 'package:onlinegrocerystore/services/complaint_service.dart';
 import 'package:onlinegrocerystore/services/order_service.dart';
 import 'package:onlinegrocerystore/services/pricing_service.dart';
 import 'package:onlinegrocerystore/theme/app_theme.dart';
+import 'package:onlinegrocerystore/widgets/motion.dart';
 import 'package:provider/provider.dart';
 
 void main() {
   testWidgets('horizontal swipes and nav taps stay in sync', (tester) async {
-    tester.view.physicalSize = const Size(1440, 3200);
-    tester.view.devicePixelRatio = 3.0;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-
-    final authService = _FakeAuthService();
-    final auth = AuthProvider(authService);
-    authService.emit(const AuthUser(uid: 'user-1', email: 'test@example.com'));
-    final cart = CartProvider(PricingService());
-    cart.setCurrentUser('user-1');
-    final catalog = CatalogProvider(_FakeCatalogService());
-    catalog.setCurrentUser('user-1');
-    final orderService = _FakeOrderService();
-    final complaintService = _FakeComplaintService();
-
-    addTearDown(() {
-      auth.dispose();
-      authService.dispose();
-      cart.dispose();
-      catalog.dispose();
-    });
-
-    await tester.pumpWidget(
-      MultiProvider(
-        providers: [
-          ChangeNotifierProvider<AuthProvider>.value(value: auth),
-          ChangeNotifierProvider<CartProvider>.value(value: cart),
-          ChangeNotifierProvider<CatalogProvider>.value(value: catalog),
-          Provider<OrderService>.value(value: orderService),
-          Provider<ComplaintService>.value(value: complaintService),
-        ],
-        child: MaterialApp(
-          theme: AppTheme.light(),
-          home: const CustomerShell(),
-        ),
-      ),
-    );
+    await _pumpShell(tester);
     await tester.pumpAndSettle();
 
     expect(find.text('Deliver to'), findsOneWidget);
@@ -76,6 +42,245 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Deliver to'), findsOneWidget);
   });
+
+  testWidgets(
+    'overscrolling the first and last tabs bounces and springs back',
+    (tester) async {
+      await _pumpShell(tester);
+      await tester.pumpAndSettle();
+
+      final pageScrollable = find.descendant(
+        of: find.byType(PageView),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.right,
+        ),
+      );
+      expect(pageScrollable, findsOneWidget);
+      final position = tester.state<ScrollableState>(pageScrollable).position;
+      final pageView = find.byType(PageView);
+
+      // Overscroll before Home: drag right past the first page edge.
+      var gesture = await tester.startGesture(tester.getCenter(pageView));
+      await gesture.moveBy(const Offset(170, 0));
+      await tester.pump();
+      expect(position.pixels, lessThan(position.minScrollExtent));
+      expect(find.byIcon(Icons.home_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.home_outlined), findsNothing);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(position.pixels, closeTo(position.minScrollExtent, 0.01));
+      expect(find.byIcon(Icons.home_rounded), findsOneWidget);
+
+      await tester.tap(find.text('Profile'));
+      await tester.pumpAndSettle();
+      expect(find.text('Your account and contact details'), findsOneWidget);
+      expect(position.pixels, closeTo(position.maxScrollExtent, 0.01));
+
+      // Overscroll past Profile: drag left past the last page edge.
+      gesture = await tester.startGesture(tester.getCenter(pageView));
+      await gesture.moveBy(const Offset(-30, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(-140, 0));
+      await tester.pump();
+      expect(position.pixels, greaterThan(position.maxScrollExtent));
+      expect(find.byIcon(Icons.person_outline_rounded), findsNothing);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(position.pixels, closeTo(position.maxScrollExtent, 0.01));
+      expect(find.text('Your account and contact details'), findsOneWidget);
+    },
+  );
+
+  testWidgets('Home reveals with a top-down mask on every activation', (
+    tester,
+  ) async {
+    final fixture = await _pumpShell(tester);
+
+    // First Home display.
+    expect(find.byKey(const ValueKey('home-reveal-mask')), findsOneWidget);
+    expect(
+      tester
+          .widget<ShaderMask>(find.byKey(const ValueKey('home-reveal-mask')))
+          .blendMode,
+      BlendMode.dstIn,
+    );
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(find.byKey(const ValueKey('home-reveal-mask')), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home-reveal-mask')), findsNothing);
+
+    // Refreshing catalog data while Home is active must not replay the wipe.
+    fixture.catalog.refresh();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byKey(const ValueKey('home-reveal-mask')), findsNothing);
+
+    await tester.tap(find.text('Orders'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home-reveal-mask')), findsNothing);
+
+    // Returning Home plays the reveal again.
+    await tester.tap(find.text('Home'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(find.byKey(const ValueKey('home-reveal-mask')), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home-reveal-mask')), findsNothing);
+  });
+
+  testWidgets(
+    'Profile containers arrive before contents and replay on every visit',
+    (tester) async {
+      await _pumpShell(tester);
+      await tester.pumpAndSettle();
+
+      MotionReveal reveal(String key) {
+        return tester.widget<MotionReveal>(find.byKey(ValueKey(key)));
+      }
+
+      await tester.tap(find.text('Profile'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 280));
+
+      expect(
+        find.byKey(const ValueKey('profile-motion-identity')),
+        findsOneWidget,
+      );
+      final identityContainer = reveal('profile-motion-identity');
+      final identityContent = reveal('profile-motion-identity-content');
+      final contactCard = reveal('profile-motion-contact-card');
+      final contactPhone = reveal('profile-motion-contact-phone');
+      final accountCard = reveal('profile-motion-account-card');
+      final accountPassword = reveal('profile-motion-account-password');
+
+      expect(identityContainer.animation.value, lessThan(1));
+      expect(identityContainer.animation, same(identityContent.animation));
+      await tester.pump(const Duration(milliseconds: 140));
+      expect(reveal('profile-motion-identity').animation.value, greaterThan(0));
+      expect(reveal('profile-motion-identity').animation.value, lessThan(1));
+      expect(
+        identityContent.start,
+        greaterThanOrEqualTo(identityContainer.end),
+      );
+      expect(identityContent.end, greaterThan(identityContainer.end));
+      expect(identityContent.curve, Curves.easeOutBack);
+      expect(contactPhone.start, greaterThanOrEqualTo(contactCard.end));
+      expect(contactPhone.end, greaterThan(contactCard.end));
+      expect(contactPhone.curve, Curves.easeOutBack);
+      expect(accountPassword.start, greaterThanOrEqualTo(accountCard.end));
+      expect(accountPassword.end, greaterThan(accountCard.end));
+
+      await tester.pumpAndSettle();
+      expect(reveal('profile-motion-identity').animation.value, 1);
+      expect(find.text('Test Customer'), findsOneWidget);
+
+      // Data refresh while Profile is active must not replay the stagger.
+      tester.widget<ProfileTab>(find.byType(ProfileTab)).onProfileUpdated();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(reveal('profile-motion-identity').animation.value, 1);
+
+      // Leaving and revisiting Profile replays the follow-through.
+      await tester.tap(find.text('Orders'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Profile'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 280));
+      expect(reveal('profile-motion-identity').animation.value, lessThan(1));
+      await tester.pumpAndSettle();
+      expect(reveal('profile-motion-identity').animation.value, 1);
+    },
+  );
+
+  testWidgets('reduced motion jumps Home and Profile motion to final state', (
+    tester,
+  ) async {
+    await _pumpShell(tester, disableAnimations: true);
+
+    expect(find.byKey(const ValueKey('home-reveal-mask')), findsNothing);
+    expect(find.text('Deliver to'), findsOneWidget);
+
+    await tester.tap(find.text('Profile'));
+    await tester.pumpAndSettle();
+
+    final identity = revealWidget(tester, 'profile-motion-identity');
+    expect(identity.animation.value, 1);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('profile-motion-identity')),
+        matching: find.byType(Opacity),
+      ),
+      findsNothing,
+    );
+    expect(find.text('Test Customer'), findsOneWidget);
+  });
+}
+
+MotionReveal revealWidget(WidgetTester tester, String key) {
+  return tester.widget<MotionReveal>(find.byKey(ValueKey(key)));
+}
+
+Future<_ShellFixture> _pumpShell(
+  WidgetTester tester, {
+  bool disableAnimations = false,
+}) async {
+  if (disableAnimations) {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+  }
+  tester.view.physicalSize = const Size(1440, 3200);
+  tester.view.devicePixelRatio = 3.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+
+  final fixture = _ShellFixture();
+  addTearDown(fixture.dispose);
+
+  await tester.pumpWidget(
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider<AuthProvider>.value(value: fixture.auth),
+        ChangeNotifierProvider<CartProvider>.value(value: fixture.cart),
+        ChangeNotifierProvider<CatalogProvider>.value(value: fixture.catalog),
+        Provider<OrderService>.value(value: fixture.orderService),
+        Provider<ComplaintService>.value(value: fixture.complaintService),
+      ],
+      child: MaterialApp(theme: AppTheme.light(), home: const CustomerShell()),
+    ),
+  );
+  return fixture;
+}
+
+class _ShellFixture {
+  _ShellFixture()
+    : authService = _FakeAuthService(),
+      cart = CartProvider(PricingService()),
+      catalog = CatalogProvider(_FakeCatalogService()),
+      orderService = _FakeOrderService(),
+      complaintService = _FakeComplaintService() {
+    auth = AuthProvider(authService);
+    authService.emit(const AuthUser(uid: 'user-1', email: 'test@example.com'));
+    cart.setCurrentUser('user-1');
+    catalog.setCurrentUser('user-1');
+  }
+
+  final _FakeAuthService authService;
+  final CartProvider cart;
+  final CatalogProvider catalog;
+  final _FakeOrderService orderService;
+  final _FakeComplaintService complaintService;
+  late final AuthProvider auth;
+
+  void dispose() {
+    auth.dispose();
+    authService.dispose();
+    cart.dispose();
+    catalog.dispose();
+  }
 }
 
 class _FakeAuthService extends AuthService {

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -8,6 +10,7 @@ import '../utils/formatters.dart';
 import '../widgets/app_card.dart';
 import '../widgets/gradient_app_bar.dart';
 import '../widgets/gradient_button.dart';
+import '../widgets/motion.dart';
 import '../widgets/state_views.dart';
 import '../widgets/tracking_sheet.dart';
 import 'customer/customer_shell.dart';
@@ -165,13 +168,55 @@ class OrderSuccessScreen extends StatelessWidget {
   }
 }
 
-class _SuccessHeader extends StatelessWidget {
+class _SuccessHeader extends StatefulWidget {
   const _SuccessHeader({required this.order});
 
   final Order order;
 
   @override
+  State<_SuccessHeader> createState() => _SuccessHeaderState();
+}
+
+class _SuccessHeaderState extends State<_SuccessHeader>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseController;
+  bool _pulseStarted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 620),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (prefersReducedMotion(context)) {
+      _pulseController.value = 1;
+    }
+  }
+
+  void _startPulse() {
+    if (_pulseStarted || !mounted || prefersReducedMotion(context)) {
+      return;
+    }
+    _pulseStarted = true;
+    _pulseController.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _pulseController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final order = widget.order;
+    final reduceMotion = prefersReducedMotion(context);
     return Container(
       width: double.infinity,
       decoration: const BoxDecoration(
@@ -192,38 +237,20 @@ class _SuccessHeader extends StatelessWidget {
           child: Column(
             children: [
               TweenAnimationBuilder<double>(
-                tween: Tween<double>(begin: 0.4, end: 1),
-                duration: const Duration(milliseconds: 460),
+                tween: Tween<double>(begin: reduceMotion ? 1 : 0.4, end: 1),
+                duration: reduceMotion
+                    ? Duration.zero
+                    : const Duration(milliseconds: 460),
                 curve: Curves.easeOutBack,
+                onEnd: _startPulse,
                 builder: (context, scale, child) {
-                  return Transform.scale(scale: scale, child: child);
+                  return Transform.scale(
+                    key: const ValueKey('success-badge-pop'),
+                    scale: scale,
+                    child: child,
+                  );
                 },
-                child: Container(
-                  width: 92,
-                  height: 92,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.16),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.3),
-                      width: 1.5,
-                    ),
-                  ),
-                  alignment: Alignment.center,
-                  child: Container(
-                    width: 72,
-                    height: 72,
-                    decoration: const BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.check_rounded,
-                      color: AppColors.leaf,
-                      size: 42,
-                    ),
-                  ),
-                ),
+                child: _SuccessBadge(pulse: _pulseController),
               ),
               const SizedBox(height: 16),
               Text(
@@ -282,6 +309,82 @@ class _SuccessHeader extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _SuccessBadge extends StatelessWidget {
+  const _SuccessBadge({required this.pulse});
+
+  final Animation<double> pulse;
+
+  @override
+  Widget build(BuildContext context) {
+    final badge = Container(
+      width: 92,
+      height: 92,
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.16),
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.3),
+          width: 1.5,
+        ),
+      ),
+      alignment: Alignment.center,
+      child: Container(
+        width: 72,
+        height: 72,
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          shape: BoxShape.circle,
+        ),
+        child: const Icon(Icons.check_rounded, color: AppColors.leaf, size: 42),
+      ),
+    );
+
+    return SizedBox(
+      width: 92,
+      height: 92,
+      child: AnimatedBuilder(
+        animation: pulse,
+        child: badge,
+        builder: (context, child) {
+          final t = pulse.value.clamp(0.0, 1.0);
+          if (t <= 0 || t >= 1) {
+            return child!;
+          }
+          final ringScale = 1 + 0.65 * Curves.easeOutCubic.transform(t);
+          final ringOpacity = (1 - t) * 0.6;
+          final pulseScale = 1 + 0.075 * math.sin(math.pi * t);
+          return Stack(
+            alignment: Alignment.center,
+            clipBehavior: Clip.none,
+            children: [
+              Opacity(
+                opacity: ringOpacity,
+                child: Transform.scale(
+                  scale: ringScale,
+                  child: Container(
+                    key: const ValueKey('success-pulse-ring'),
+                    width: 92,
+                    height: 92,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 2.5),
+                    ),
+                  ),
+                ),
+              ),
+              Transform.scale(
+                key: const ValueKey('success-badge-pulse'),
+                scale: pulseScale,
+                child: child,
+              ),
+            ],
+          );
+        },
       ),
     );
   }

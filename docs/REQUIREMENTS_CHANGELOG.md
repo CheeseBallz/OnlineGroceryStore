@@ -3,6 +3,26 @@
 This file records requirement changes made after the initial project brief. Later stages
 must follow the newest rules here, not the superseded ones.
 
+## 2026-12-18 — Customer motion polish
+
+| # | Module | Change | Supersedes |
+|---|---|---|---|
+| 1 | Customer tab edges | The customer `PageView` uses `BouncingScrollPhysics`. Overscrolling before Home or past Profile follows the drag with rubberband resistance, then springs back on release without changing the selected tab. | Clamped or unresponsive swipe feedback at the first and last tab edges. |
+| 2 | Home reveal | Home plays a top-down feathered mask reveal on initial display and every return to Home, starting as it becomes active during a tap or swipe. Data refreshes while Home is active do not replay it. | Static Home appearance on tab visits. |
+| 3 | Profile follow-through | Profile replays an 860 ms staged entrance on every visit: outer containers arrive first, then identity, contact, notification and account contents settle afterward with a small `easeOutBack` overshoot. Data refreshes while Profile is active do not replay it. | Single simultaneous fade-in for Profile content. |
+| 4 | Order success | After the existing 460 ms check-badge pop-in, the badge pulses once and one soft ring expands and fades once; both are finite and removed at completion. | Static success badge after pop-in. |
+
+All four respect `MediaQuery.disableAnimations` (reduced motion): Home and Profile jump to
+their final state, and the order-success pop-in, badge pulse and ring are skipped. No new
+packages were added.
+
+Test status: **93 tests passed**, analyzer clean. New widget tests cover first/last-tab
+rubberband bounce and spring-back, Home mask replay/data-refresh behavior, staged Profile
+replay/no-refresh behavior, the one-shot order-success pulse and reduced-motion handling.
+Release arm64 APK rebuilt at `build/app/outputs/flutter-apk/app-release.apk`.
+
+---
+
 ## 2026-12-18 — Swipe navigation, Profile cleanup, checkout billing guidance and Cart placement
 
 | # | Module | Change | Supersedes |

@@ -20,7 +20,7 @@
 > Customers see only the final delivery fee. Firestore rules enforce roles, ownership
 > and rider claim/return/deliver transitions. A Cloud Function sends an FCM push when
 > a rider accepts an order; it requires Blaze billing to deploy (rules are deployed,
-> function code is ready). The code is analyzer-clean and has 87 passing tests using
+> function code is ready). The code is analyzer-clean and has 93 passing tests using
 > fakes.”
 
 ## Three-minute demo path
@@ -35,7 +35,10 @@
    Settings). Confirm the delivery-address row/edit action is gone; delivery is set in
    checkout (and saved back so Home's \"Deliver to\" updates after checkout returns). Swipe
    left/right between tabs and confirm the floating nav knob follows; tap a tab and
-   confirm the page animates.
+   confirm the page animates. Overscroll at the first/last tab edge bounces back without
+   switching tabs; Home replays its top-down reveal and Profile replays its staged
+   container-then-content entrance on return. On order success, the check badge pops in,
+   then pulses once with a single fading ring.
 5. **Search “  APP ”** → finds `apple` case-insensitively; gibberish → “Item not found”.
 6. **Add apple twice** → “Already in cart … Add more?” → one merged line. Remove one line
    with confirmation.
@@ -610,8 +613,9 @@ validators (including exactly-11-digit phone), catalog, cart, auth cooldown/logo
 cleanup, checkout order shape, rider/admin order lifecycle (including returned order
 availability), role approval/reapply/disable, route + place search, complaint numbering
 and detail resolution, login validation and a widget checkout flow. All use fakes and
-run fast (87 tests, analyzer clean), including swipe/nav sync and the billing scroll/blink
-guidance.
+run fast (93 tests, analyzer clean), including swipe/nav sync, edge rubberband bounce,
+Home mask and Profile follow-through replay, the one-shot order-success pulse and the
+billing scroll/blink guidance.
 
 **“What was the hardest part?”** Keeping client totals, Firestore security rules and
 transactional order transitions consistent across three roles, plus making live role
@@ -652,7 +656,7 @@ firebase deploy --only functions --project onlicerystore-7862c
       push is awaiting Blaze upgrade; all other features work without it).
 - [ ] Admin Auth user exists and `roles/{adminUid}` = `role: "admin"`, `active: true`.
 - [ ] Catalog seeded by admin (20 products) or products added.
-- [ ] `flutter analyze` clean; `flutter test` 87 passing.
+- [ ] `flutter analyze` clean; `flutter test` 93 passing.
 - [ ] Phone/emulator online (release APK built at
       `build/app/outputs/flutter-apk/app-release.apk`); optionally run with
       `--dart-define=ORS_API_KEY=<key>`.
