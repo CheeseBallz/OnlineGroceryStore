@@ -2,11 +2,21 @@
     <!-- Firebase Authentication and Cloud Firestore need network access in
          release builds too; debug/profile manifests only cover development. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Android 13+ runtime notification permission for rider-accepted alerts. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Delivery map picker current-location and map centering. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
 
     <application
         android:label="Online Grocery Store"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <!-- Channel used by FCM for background/tray order notifications. It is
+             created by NotificationService on app start. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="grocery_orders"/>
         <activity
             android:name=".MainActivity"
             android:exported="true"

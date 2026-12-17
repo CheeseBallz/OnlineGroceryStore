@@ -116,7 +116,9 @@ class FirestoreCatalogService implements CatalogService {
       }
       final batch = _firestore.batch();
       for (final product in products) {
-        final doc = product.id.isEmpty ? _products.doc() : _products.doc(product.id);
+        final doc = product.id.isEmpty
+            ? _products.doc()
+            : _products.doc(product.id);
         batch.set(doc, {
           ...product.copyWith(id: doc.id).toMap(),
           'createdAt': FieldValue.serverTimestamp(),

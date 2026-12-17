@@ -8,6 +8,8 @@ class Product {
     this.category = 'Other',
     this.weightKg = 1,
     this.active = true,
+    this.imageUrl = '',
+    this.description = '',
   });
 
   /// Firestore document ID. Empty for a not-yet-saved product.
@@ -27,6 +29,13 @@ class Product {
 
   final bool active;
 
+  /// Optional photo URL (http/https), bundled `assets/...` path, or empty to
+  /// fall back to the bundled seed photo / category icon tile.
+  final String imageUrl;
+
+  /// Optional customer-facing description shown on the product page.
+  final String description;
+
   Product copyWith({
     String? id,
     String? name,
@@ -35,6 +44,8 @@ class Product {
     String? category,
     double? weightKg,
     bool? active,
+    String? imageUrl,
+    String? description,
   }) {
     return Product(
       id: id ?? this.id,
@@ -44,6 +55,8 @@ class Product {
       category: category ?? this.category,
       weightKg: weightKg ?? this.weightKg,
       active: active ?? this.active,
+      imageUrl: imageUrl ?? this.imageUrl,
+      description: description ?? this.description,
     );
   }
 
@@ -55,6 +68,8 @@ class Product {
       'category': category,
       'weightKg': weightKg,
       'active': active,
+      'imageUrl': imageUrl,
+      'description': description,
     };
   }
 
@@ -67,6 +82,8 @@ class Product {
       category: map['category'] as String? ?? 'Other',
       weightKg: (map['weightKg'] as num?)?.toDouble() ?? 1,
       active: map['active'] as bool? ?? true,
+      imageUrl: map['imageUrl'] as String? ?? '',
+      description: map['description'] as String? ?? '',
     );
   }
 }

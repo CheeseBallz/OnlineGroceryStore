@@ -1,0 +1,786 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:provider/provider.dart';
+
+import '../../models/order.dart';
+import '../../models/product.dart';
+import '../../models/user_profile.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/catalog_provider.dart';
+import '../../services/order_service.dart';
+import '../../theme/app_colors.dart';
+import '../../theme/category_style.dart';
+import '../../theme/layout_metrics.dart';
+import '../../widgets/app_card.dart';
+import '../../widgets/bump_badge.dart';
+import '../../widgets/order_details.dart';
+import '../../widgets/product_card.dart';
+import '../../widgets/skeletons.dart';
+import '../../widgets/state_views.dart';
+import '../../widgets/tracking_sheet.dart';
+
+/// Customer home: gradient delivery header, search, live order, promo banner,
+/// category shortcuts and a product grid.
+class HomeTab extends StatefulWidget {
+  const HomeTab({
+    super.key,
+    required this.profile,
+    required this.profileLoading,
+    required this.onSearchTap,
+    required this.onOpenShop,
+    required this.onOpenCategory,
+    required this.onOpenOrders,
+    required this.onOpenProfile,
+  });
+
+  final UserProfile? profile;
+  final bool profileLoading;
+  final VoidCallback onSearchTap;
+  final VoidCallback onOpenShop;
+  final ValueChanged<String> onOpenCategory;
+  final VoidCallback onOpenOrders;
+  final VoidCallback onOpenProfile;
+
+  @override
+  State<HomeTab> createState() => _HomeTabState();
+}
+
+class _HomeTabState extends State<HomeTab> {
+  String? _uid;
+  Stream<List<Order>>? _ordersStream;
+
+  Order? _firstActive(List<Order>? orders) {
+    if (orders == null) {
+      return null;
+    }
+    for (final order in orders) {
+      if (order.status == OrderStatuses.pending ||
+          order.status == OrderStatuses.assigned) {
+        return order;
+      }
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final uid = context.watch<AuthProvider>().user?.uid;
+    if (uid != _uid) {
+      _uid = uid;
+      _ordersStream = uid == null
+          ? null
+          : context.read<OrderService>().watchCustomerOrders(uid);
+    }
+    final catalog = context.watch<CatalogProvider>();
+    final stream = _ordersStream;
+
+    if (stream == null) {
+      return _buildContent(context, catalog, null);
+    }
+
+    return StreamBuilder<List<Order>>(
+      stream: stream,
+      builder: (context, snapshot) {
+        return _buildContent(context, catalog, _firstActive(snapshot.data));
+      },
+    );
+  }
+
+  Widget _buildContent(
+    BuildContext context,
+    CatalogProvider catalog,
+    Order? activeOrder,
+  ) {
+    final products = catalog.products;
+    final categories = <String>[];
+    for (final product in products) {
+      final category = product.category.trim();
+      if (category.isNotEmpty && !categories.contains(category)) {
+        categories.add(category);
+      }
+    }
+    final previewProducts = products.take(6).toList();
+
+    return ColoredBox(
+      color: AppColors.background,
+      child: CustomScrollView(
+        physics: const BouncingScrollPhysics(),
+        slivers: [
+          SliverToBoxAdapter(
+            child: _HomeHeader(
+              profile: widget.profile,
+              profileLoading: widget.profileLoading,
+              hasActiveOrder: activeOrder != null,
+              onSearchTap: widget.onSearchTap,
+              onOpenOrders: widget.onOpenOrders,
+              onOpenProfile: widget.onOpenProfile,
+            ),
+          ),
+          if (activeOrder != null)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: _LiveOrderCard(
+                  order: activeOrder,
+                  onTap: () => showOrderTrackingSheet(context, activeOrder),
+                ),
+              ),
+            ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                activeOrder != null ? 12 : 16,
+                16,
+                0,
+              ),
+              child: _PromoBanner(onTap: widget.onOpenShop),
+            ),
+          ),
+          if (categories.isNotEmpty) ...[
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 22, 16, 10),
+              sliver: SliverToBoxAdapter(
+                child: SectionHeader(
+                  title: 'Shop by category',
+                  actionLabel: 'See all',
+                  onAction: widget.onOpenShop,
+                ),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: 92,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  itemCount: categories.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 10),
+                  itemBuilder: (context, index) {
+                    final category = categories[index];
+                    return _CategoryTile(
+                      category: category,
+                      onTap: () => widget.onOpenCategory(category),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ],
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 22, 16, 12),
+            sliver: SliverToBoxAdapter(
+              child: SectionHeader(
+                title: 'Fresh picks',
+                actionLabel: 'See all',
+                onAction: widget.onOpenShop,
+              ),
+            ),
+          ),
+          ..._buildProductSlivers(context, catalog, previewProducts),
+          SliverToBoxAdapter(
+            child: SizedBox(height: customerNavInset(context) + 24),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _buildProductSlivers(
+    BuildContext context,
+    CatalogProvider catalog,
+    List<Product> previewProducts,
+  ) {
+    if (catalog.isLoading && catalog.products.isEmpty) {
+      return const [
+        SliverToBoxAdapter(
+          child: ProductGridSkeleton(
+            itemCount: 4,
+            padding: EdgeInsets.symmetric(horizontal: 16),
+          ),
+        ),
+      ];
+    }
+    if (catalog.errorMessage != null && catalog.products.isEmpty) {
+      return [
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: 300,
+            child: AppErrorState(
+              message: catalog.errorMessage!,
+              onRetry: () => context.read<CatalogProvider>().refresh(),
+            ),
+          ),
+        ),
+      ];
+    }
+    if (previewProducts.isEmpty) {
+      return const [
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: 280,
+            child: AppEmptyState(
+              emoji: '🥕',
+              title: 'No products yet',
+              message: 'The shelves are being stocked. Check back soon.',
+            ),
+          ),
+        ),
+      ];
+    }
+    return [
+      SliverPadding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        sliver: SliverGrid(
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 2,
+            mainAxisSpacing: 14,
+            crossAxisSpacing: 14,
+            childAspectRatio: 0.72,
+          ),
+          delegate: SliverChildBuilderDelegate(
+            (context, index) => ProductCard(product: previewProducts[index]),
+            childCount: previewProducts.length,
+          ),
+        ),
+      ),
+    ];
+  }
+}
+
+class _HomeHeader extends StatelessWidget {
+  const _HomeHeader({
+    required this.profile,
+    required this.profileLoading,
+    required this.hasActiveOrder,
+    required this.onSearchTap,
+    required this.onOpenOrders,
+    required this.onOpenProfile,
+  });
+
+  final UserProfile? profile;
+  final bool profileLoading;
+  final bool hasActiveOrder;
+  final VoidCallback onSearchTap;
+  final VoidCallback onOpenOrders;
+  final VoidCallback onOpenProfile;
+
+  String? get _firstName {
+    final name = profile?.name.trim() ?? '';
+    if (name.isEmpty) {
+      return null;
+    }
+    return name.split(RegExp(r'\s+')).first;
+  }
+
+  String get _addressText {
+    final address = profile?.address.trim() ?? '';
+    if (address.isNotEmpty) {
+      return address;
+    }
+    if (profileLoading && profile == null) {
+      return 'Loading your address...';
+    }
+    return 'Set your delivery address';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light.copyWith(
+        statusBarColor: Colors.transparent,
+      ),
+      child: Container(
+        decoration: const BoxDecoration(
+          gradient: AppColors.headerGradient,
+          borderRadius: BorderRadius.vertical(bottom: Radius.circular(32)),
+          boxShadow: [
+            BoxShadow(
+              color: Color(0x33206A2A),
+              blurRadius: 22,
+              offset: Offset(0, 10),
+            ),
+          ],
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 10, 18, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        onTap: onOpenProfile,
+                        borderRadius: BorderRadius.circular(16),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 38,
+                                height: 38,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.14),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.location_on_rounded,
+                                  color: AppColors.limeBright,
+                                  size: 20,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Deliver to',
+                                      style: GoogleFonts.inter(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: Colors.white.withValues(
+                                          alpha: 0.78,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      _addressText,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: GoogleFonts.poppins(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                color: Colors.white70,
+                                size: 20,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _BellButton(
+                      hasActiveOrder: hasActiveOrder,
+                      onTap: onOpenOrders,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  _firstName == null ? 'Hello!' : 'Hello, $_firstName',
+                  style: GoogleFonts.poppins(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                    height: 1.15,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'What can we get for you today?',
+                  style: GoogleFonts.inter(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w400,
+                    color: Colors.white.withValues(alpha: 0.82),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Material(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(26),
+                  child: InkWell(
+                    onTap: onSearchTap,
+                    borderRadius: BorderRadius.circular(26),
+                    child: Container(
+                      height: 50,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.search_rounded,
+                            color: AppColors.leaf,
+                            size: 22,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Search fruits, milk, bread...',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.inter(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w400,
+                                color: AppColors.textHint,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BellButton extends StatelessWidget {
+  const _BellButton({required this.hasActiveOrder, required this.onTap});
+
+  final bool hasActiveOrder;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Orders',
+      child: Material(
+        color: Colors.white.withValues(alpha: 0.14),
+        shape: const CircleBorder(),
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const CircleBorder(),
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Stack(
+              alignment: Alignment.center,
+              clipBehavior: Clip.none,
+              children: [
+                const Icon(
+                  Icons.notifications_none_rounded,
+                  color: Colors.white,
+                  size: 23,
+                ),
+                if (hasActiveOrder)
+                  const Positioned(top: 10, right: 11, child: RedDot(size: 10)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LiveOrderCard extends StatelessWidget {
+  const _LiveOrderCard({required this.order, required this.onTap});
+
+  final Order order;
+  final VoidCallback onTap;
+
+  String get _subtitle {
+    if (order.status == OrderStatuses.assigned) {
+      final rider = order.riderName?.trim() ?? '';
+      return rider.isNotEmpty
+          ? '$rider is on the way with your order.'
+          : 'Your rider is on the way.';
+    }
+    return 'We are finding a rider for your order.';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AppCard(
+      onTap: onTap,
+      padding: const EdgeInsets.all(14),
+      gradient: AppColors.softMintGradient,
+      borderColor: AppColors.leaf.withValues(alpha: 0.28),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 46,
+            height: 46,
+            decoration: const BoxDecoration(
+              gradient: AppColors.ctaGradient,
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.delivery_dining_rounded,
+              color: Colors.white,
+              size: 25,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        order.trackingId,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.poppins(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.charcoal,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OrderStatusChip(status: order.status),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  _subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    height: 1.35,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.radar_rounded,
+                      size: 14,
+                      color: AppColors.leaf,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Tap to track your order',
+                      style: GoogleFonts.inter(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.leaf,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PromoBanner extends StatelessWidget {
+  const _PromoBanner({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(26),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.leaf.withValues(alpha: 0.22),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(26),
+        clipBehavior: Clip.antiAlias,
+        child: Ink(
+          decoration: const BoxDecoration(gradient: AppColors.limeGradient),
+          child: InkWell(
+            onTap: onTap,
+            child: SizedBox(
+              height: 126,
+              child: Stack(
+                children: [
+                  Positioned(
+                    right: -30,
+                    top: -46,
+                    child: Container(
+                      width: 150,
+                      height: 150,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.18),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    right: 24,
+                    bottom: -30,
+                    child: Container(
+                      width: 92,
+                      height: 92,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.16),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                'Fresh picks for every basket',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.poppins(
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.forestDark,
+                                  height: 1.2,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Fruits, dairy, pantry and more in one shop.',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: AppColors.forestDark.withValues(
+                                    alpha: 0.82,
+                                  ),
+                                  height: 1.35,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 11,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      'Shop now',
+                                      style: GoogleFonts.poppins(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.forestDark,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    const Icon(
+                                      Icons.arrow_forward_rounded,
+                                      size: 14,
+                                      color: AppColors.forestDark,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          width: 72,
+                          height: 72,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.55),
+                            shape: BoxShape.circle,
+                          ),
+                          alignment: Alignment.center,
+                          child: const Text(
+                            '🧺',
+                            style: TextStyle(fontSize: 36),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CategoryTile extends StatelessWidget {
+  const _CategoryTile({required this.category, required this.onTap});
+
+  final String category;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = categoryStyleFor(category);
+    return SizedBox(
+      width: 72,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 58,
+              height: 58,
+              decoration: BoxDecoration(
+                color: style.background,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: Colors.white, width: 2),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x140B1F10),
+                    blurRadius: 10,
+                    offset: Offset(0, 4),
+                  ),
+                ],
+              ),
+              alignment: Alignment.center,
+              child: Text(style.emoji, style: const TextStyle(fontSize: 27)),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              category,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: GoogleFonts.inter(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: AppColors.charcoal,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

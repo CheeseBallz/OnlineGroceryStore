@@ -3,6 +3,39 @@
 This file records requirement changes made after the initial project brief. Later stages
 must follow the newest rules here, not the superseded ones.
 
+## 2026-12-17 — Rider return, numbered complaints, phone rule, glass nav, FCM push and map search
+
+This entry refines the three-role expansion from the same day.
+
+| # | Module | Change | Supersedes |
+|---|---|---|---|
+| 1 | Rider return | Returning an order with a required reason still sets it back to `pending`, clears rider fields and appends a `deliveryAttempts` entry, but **no longer blocks the rider**. Returned orders reappear in **Available** for every rider, including the rider who returned them. `blockedRiderIds` remains parseable/legacy on old orders only and is ignored by client logic and Firestore rules. | Earlier rule that added the rider to `blockedRiderIds` and excluded them from seeing/reaccepting that order. |
+| 2 | Admin complaints | Complaints are displayed with index numbers `#1`, `#2`, … matching the currently displayed/filtered list order (unresolved-only or all). Each complaint card is tappable and opens a **separate full-screen detail page** with message, customer UID, timestamps, status and **Mark resolved**. Resolving happens on the detail page, not inline in the list. | Unnumbered list with inline resolve action. |
+| 3 | Customer Support | The **“Rate your experience”** rating section (and its local thank-you state) is **removed entirely** from Support. Complaints and FAQ remain. | Local-only star rating UI on Support. |
+| 4 | Validation | Phone must be **exactly 11 digits** after stripping non-digits. UI inputs use digits-only + max-11 formatters; applies to **checkout, profile edit, rider signup and rider reapply** flows. | Previous 10–15 digit phone rule. |
+| 5 | Customer navigation | Customer shell uses a floating, glassmorphic bottom nav pill with a theme-gradient knob that slides between destinations with a horizontal stretch / vertical squash animation. Scrollable customer tabs reserve bottom clearance with `customerNavInset` so content and the Shop floating cart bar are not covered; knob is hidden on the Shop page. | Standard fixed/opaque bottom navigation bar. |
+| 6 | Push notifications | When a rider accepts an order (`orders/{id}.status` becomes `assigned`), the customer receives an **FCM push** sent by Cloud Function `notifyCustomerOnOrderAssigned` (`functions/index.js`, Node 22). Customer devices register FCM tokens at `users/{uid}/devices/{token}`, tokens are removed before logout, foreground messages show via local notification channel `grocery_orders`, and Android 13+/iOS permission is requested once and surfaced in Profile (On / Turn on / Settings). Android manifest, notification icon and desugaring are configured. **Deployment requires Blaze billing**; rules are deployed, function code is ready, deploy command is blocked on Spark until upgraded. | No push/notifications; earlier project had no Cloud Functions and ran entirely on Spark. |
+| 7 | Delivery map picker | The map picker adds **Use current location** (GPS via `geolocator`, permission/service handling and settings link) and a debounced **place search** field. Search uses ORS Pelias (`/pelias/v1/search`) when `ORS_API_KEY` is configured and keyless Nominatim otherwise. Pin tap, current location and search results move the pin; **Use this location** confirms and computes reverse-geocoded address + road distance. Road distance is computed only after confirmation. | Tap-only OpenStreetMap pin with no search/current-location option. |
+
+### Scope and deployment notes for this entry
+
+- No other new product features are added; the UI continues to use the existing theme
+  and customer/admin/rider workflows.
+- Cloud Function deployment: `firebase deploy --only firestore:rules` succeeded on
+  `onlicerystore-7862c` (device-token rules included). `firebase deploy --only functions`
+  failed because `onlicerystore-7862c` is on Spark and `cloudbuild.googleapis.com`
+  requires Blaze. After upgrading at
+  `https://console.firebase.google.com/project/onlicerystore-7862c/usage/details`, deploy
+  `functions/` and verify push end-to-end on a physical device.
+- Existing tests remain green; new tests cover returned-order availability, 11-digit phone,
+  complaint numbering/detail/resolve, place search, logout cleanup ordering and base auth
+  flows. Current suite: **85 tests passed**, analyzer clean.
+- Release arm64 APK built successfully at
+  `build/app/outputs/flutter-apk/app-release.apk`; on-device smoke test is pending until
+  a phone is connected to ADB.
+
+---
+
 ## 2026-12-17 — Three-role expansion, Firestore catalog, ORS and hidden-weight pricing
 
 This entry supersedes the flat Rs. 500 delivery fee and the hardcoded 20-item catalog from

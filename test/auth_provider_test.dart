@@ -94,6 +94,33 @@ void main() {
       expect(auth.errorMessage, isNull);
     },
   );
+
+  test('logout cleans up device notifications before signing out', () async {
+    final events = <String>[];
+    final provider = AuthProvider(
+      fakeAuth,
+      onBeforeLogout: () async {
+        events.add(fakeAuth.signOutCalls == 0 ? 'cleanup-before' : 'cleanup');
+      },
+    );
+    addTearDown(provider.dispose);
+
+    expect(await provider.logout(), isTrue);
+    expect(events, ['cleanup-before']);
+    expect(fakeAuth.signOutCalls, 1);
+  });
+
+  test('logout still signs out when device cleanup fails', () async {
+    final provider = AuthProvider(
+      fakeAuth,
+      onBeforeLogout: () async => throw StateError('network lost'),
+    );
+    addTearDown(provider.dispose);
+
+    expect(await provider.logout(), isTrue);
+    expect(fakeAuth.signOutCalls, 1);
+    expect(provider.errorMessage, isNull);
+  });
 }
 
 class FakeAuthService extends AuthService {
@@ -105,6 +132,7 @@ class FakeAuthService extends AuthService {
   bool failSignIn = true;
   bool failPasswordReset = false;
   int signInCalls = 0;
+  int signOutCalls = 0;
 
   @override
   Stream<AuthUser?> get authStateChanges => _controller.stream;
@@ -149,6 +177,7 @@ class FakeAuthService extends AuthService {
 
   @override
   Future<void> signOut() async {
+    signOutCalls++;
     _setUser(null);
   }
 

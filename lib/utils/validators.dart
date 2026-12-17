@@ -30,8 +30,8 @@ class Validators {
     if (digits.isEmpty) {
       return 'Phone number is required.';
     }
-    if (digits.length < 10 || digits.length > 15) {
-      return 'Enter a valid phone number (10-15 digits).';
+    if (digits.length != 11) {
+      return 'Phone number must be exactly 11 digits.';
     }
     return null;
   }

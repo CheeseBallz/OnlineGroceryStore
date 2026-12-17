@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:latlong2/latlong.dart';
+import 'package:latlong2/latlong.dart' show LatLng;
 import 'package:provider/provider.dart';
 
 import '../app_routes.dart';
@@ -9,8 +9,14 @@ import '../providers/auth_provider.dart';
 import '../providers/cart_provider.dart';
 import '../providers/checkout_provider.dart';
 import '../services/route_service.dart';
+import '../theme/app_colors.dart';
 import '../utils/formatters.dart';
 import '../utils/validators.dart';
+import '../widgets/app_card.dart';
+import '../widgets/gradient_app_bar.dart';
+import '../widgets/gradient_button.dart';
+import '../widgets/product_image.dart';
+import '../widgets/state_views.dart';
 import 'map_picker.dart';
 
 /// Three-step checkout: delivery details -> bill -> payment.
@@ -89,6 +95,17 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       default:
         return 'Payment';
     }
+  }
+
+  void _handleBack() {
+    if (_step > 0) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      setState(() {
+        _step -= 1;
+      });
+      return;
+    }
+    Navigator.of(context).maybePop();
   }
 
   Future<void> _pickLocation() async {
@@ -200,9 +217,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
     final cart = context.read<CartProvider>();
     if (cart.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Your cart is empty.')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Your cart is empty.')));
       return;
     }
 
@@ -237,6 +253,55 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     final checkout = context.watch<CheckoutProvider>();
     final cart = context.watch<CartProvider>();
 
+    final Widget stepBody;
+    final Widget? bottomBar;
+    switch (_step) {
+      case 0:
+        stepBody = _buildAddressStep(checkout);
+        bottomBar = GradientButton(
+          label: 'Review bill',
+          icon: Icons.arrow_forward_rounded,
+          isLoading: _savingPhone,
+          onPressed: _savingPhone ? null : _goToBill,
+        );
+      case 1:
+        stepBody = _buildBillStep(checkout, cart);
+        bottomBar = cart.isEmpty
+            ? null
+            : Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 54,
+                      child: OutlinedButton(
+                        onPressed: () => setState(() => _step = 0),
+                        child: const Text('Back'),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: GradientButton(
+                      label: 'Continue to payment',
+                      icon: Icons.arrow_forward_rounded,
+                      height: 54,
+                      onPressed: () => setState(() => _step = 2),
+                    ),
+                  ),
+                ],
+              );
+      default:
+        stepBody = _buildPaymentStep(checkout, cart);
+        bottomBar = cart.isEmpty
+            ? null
+            : _PaymentBottomBar(
+                checkout: checkout,
+                total: checkout.totalFor(cart.items),
+                onPlaceOrder: _placeOrder,
+              );
+    }
+
     return PopScope<void>(
       canPop: _step == 0,
       onPopInvokedWithResult: (didPop, result) {
@@ -247,27 +312,43 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         }
       },
       child: Scaffold(
-        appBar: AppBar(title: Text(_title)),
-        body: SafeArea(
-          child: Column(
-            children: [
-              LinearProgressIndicator(value: (_step + 1) / 3),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text('Step ${_step + 1} of 3'),
+        backgroundColor: AppColors.background,
+        appBar: GradientAppBar(
+          title: _title,
+          leading: IconButton(
+            tooltip: _step > 0 ? 'Back' : 'Close',
+            onPressed: _handleBack,
+            icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+          ),
+          bottom: _StepProgressBottom(step: _step),
+        ),
+        body: Column(
+          children: [
+            Expanded(child: stepBody),
+            if (bottomBar != null)
+              Container(
+                decoration: const BoxDecoration(
+                  color: AppColors.surface,
+                  border: Border(
+                    top: BorderSide(color: AppColors.border, width: 1),
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Color(0x140B1F10),
+                      blurRadius: 20,
+                      offset: Offset(0, -6),
+                    ),
+                  ],
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
+                    child: bottomBar,
+                  ),
                 ),
               ),
-              Expanded(
-                child: switch (_step) {
-                  0 => _buildAddressStep(checkout),
-                  1 => _buildBillStep(checkout, cart),
-                  _ => _buildPaymentStep(checkout, cart),
-                },
-              ),
-            ],
-          ),
+          ],
         ),
       ),
     );
@@ -275,129 +356,165 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
   Widget _buildAddressStep(CheckoutProvider checkout) {
     final distance = checkout.distanceKm;
+    final textTheme = Theme.of(context).textTheme;
+
     return Form(
       key: _addressFormKey,
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
         children: [
           Text(
             'Where should we deliver?',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          const SizedBox(height: 12),
-          TextFormField(
-            key: const ValueKey('checkout-name'),
-            controller: _nameController,
-            textInputAction: TextInputAction.next,
-            decoration: const InputDecoration(
-              labelText: 'Full name',
-              prefixIcon: Icon(Icons.person_outline),
-              border: OutlineInputBorder(),
+            style: textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: AppColors.charcoal,
             ),
-            validator: Validators.name,
           ),
-          const SizedBox(height: 12),
-          TextFormField(
-            key: const ValueKey('checkout-phone'),
-            controller: _phoneController,
-            keyboardType: TextInputType.phone,
-            textInputAction: TextInputAction.next,
-            decoration: const InputDecoration(
-              labelText: 'Phone number',
-              helperText: 'Required so the rider can contact you.',
-              prefixIcon: Icon(Icons.phone_outlined),
-              border: OutlineInputBorder(),
+          const SizedBox(height: 4),
+          Text(
+            'Add your contact details and pin your address on the map.',
+            style: textTheme.bodySmall?.copyWith(
+              color: AppColors.textSecondary,
+              fontSize: 12.5,
             ),
-            validator: Validators.phone,
           ),
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.map_outlined),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          distance == null
-                              ? 'Choose your delivery pin'
-                              : 'Road distance: ${formatDistance(distance)}',
-                          style: Theme.of(context).textTheme.titleSmall,
-                        ),
+          const SizedBox(height: 16),
+          AppCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: const BoxDecoration(
+                        color: AppColors.mint,
+                        shape: BoxShape.circle,
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: _pickLocation,
-                    icon: const Icon(Icons.pin_drop_outlined),
-                    label: const Text('Choose on map'),
-                  ),
-                  if (distance != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(
-                        'The final delivery fee is shown on the bill before '
-                        'payment.',
-                        style: Theme.of(context).textTheme.bodySmall,
+                      child: const Icon(
+                        Icons.person_outline_rounded,
+                        size: 18,
+                        color: AppColors.forest,
                       ),
                     ),
-                ],
-              ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Contact details',
+                        style: textTheme.titleMedium?.copyWith(
+                          fontSize: 15,
+                          color: AppColors.charcoal,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  key: const ValueKey('checkout-name'),
+                  controller: _nameController,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(
+                    labelText: 'Full name',
+                    prefixIcon: Icon(Icons.person_outline_rounded),
+                  ),
+                  validator: Validators.name,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const ValueKey('checkout-phone'),
+                  controller: _phoneController,
+                  keyboardType: TextInputType.phone,
+                  textInputAction: TextInputAction.next,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(11),
+                  ],
+                  decoration: const InputDecoration(
+                    labelText: 'Phone number',
+                    hintText: '03xxxxxxxxx',
+                    helperText:
+                        'Exactly 11 digits so the rider can contact you.',
+                    prefixIcon: Icon(Icons.phone_outlined),
+                  ),
+                  validator: Validators.phone,
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 12),
-          TextFormField(
-            key: const ValueKey('checkout-delivery'),
-            controller: _deliveryController,
-            maxLines: 2,
-            decoration: const InputDecoration(
-              labelText: 'Delivery address',
-              hintText: 'House, street, area, city',
-              helperText: 'Prefilled from the map and editable.',
-              border: OutlineInputBorder(),
+          const SizedBox(height: 14),
+          _MapPreviewCard(distance: distance, onPick: _pickLocation),
+          const SizedBox(height: 14),
+          AppCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: const BoxDecoration(
+                        color: AppColors.mint,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.location_on_outlined,
+                        size: 18,
+                        color: AppColors.forest,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Addresses',
+                        style: textTheme.titleMedium?.copyWith(
+                          fontSize: 15,
+                          color: AppColors.charcoal,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  key: const ValueKey('checkout-delivery'),
+                  controller: _deliveryController,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Delivery address',
+                    hintText: 'House, street, area, city',
+                    helperText: 'Prefilled from the map and editable.',
+                  ),
+                  validator: Validators.address,
+                ),
+                CheckboxListTile(
+                  value: checkout.sameAsDelivery,
+                  onChanged: (value) {
+                    if (value == null) {
+                      return;
+                    }
+                    context.read<CheckoutProvider>().setSameAsDelivery(value);
+                  },
+                  title: const Text('Billing address is the same as delivery'),
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  activeColor: AppColors.leaf,
+                ),
+                if (!checkout.sameAsDelivery)
+                  TextFormField(
+                    key: const ValueKey('checkout-billing'),
+                    controller: _billingController,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Billing address',
+                      hintText: 'House, street, area, city',
+                    ),
+                    validator: Validators.address,
+                  ),
+              ],
             ),
-            validator: Validators.address,
-          ),
-          CheckboxListTile(
-            value: checkout.sameAsDelivery,
-            onChanged: (value) {
-              if (value == null) {
-                return;
-              }
-              context.read<CheckoutProvider>().setSameAsDelivery(value);
-            },
-            title: const Text('Billing address is the same as delivery'),
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-          ),
-          if (!checkout.sameAsDelivery)
-            TextFormField(
-              key: const ValueKey('checkout-billing'),
-              controller: _billingController,
-              maxLines: 2,
-              decoration: const InputDecoration(
-                labelText: 'Billing address',
-                hintText: 'House, street, area, city',
-                border: OutlineInputBorder(),
-              ),
-              validator: Validators.address,
-            ),
-          const SizedBox(height: 24),
-          FilledButton.icon(
-            onPressed: _savingPhone ? null : _goToBill,
-            icon: _savingPhone
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.arrow_forward),
-            label: const Text('Review bill'),
           ),
         ],
       ),
@@ -410,81 +527,109 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
-          child: Text('Your cart is empty. Add items before checking out.'),
+          child: AppEmptyState(
+            emoji: '🛒',
+            title: 'Your cart is empty',
+            message: 'Add items before checking out.',
+          ),
         ),
       );
     }
 
     final deliveryFee = checkout.deliveryFeeFor(items);
     final total = checkout.totalFor(items);
+    final textTheme = Theme.of(context).textTheme;
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
       children: [
-        Text('Customer', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 4),
-        Text('${checkout.customerName} • ${checkout.customerPhone}'),
-        const SizedBox(height: 8),
-        Text('Deliver to', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 4),
-        Text(checkout.deliveryAddress),
-        const SizedBox(height: 8),
-        Text('Billing address', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 4),
-        Text(
-          checkout.sameAsDelivery
-              ? 'Same as delivery address'
-              : checkout.billingAddressForOrder,
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Road distance: ${formatDistance(checkout.distanceKm ?? 0)}',
-        ),
-        const Divider(height: 24),
-        Text('Items', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 4),
-        ...items.map(
-          (item) => ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(item.product.name),
-            subtitle: Text(
-              '${formatQuantity(item.quantity)} ${item.product.unit} x '
-              '${formatMoney(item.product.price)}',
-            ),
-            trailing: Text(formatMoney(cart.lineTotal(item))),
+        AppCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _BillInfoRow(
+                icon: Icons.person_outline_rounded,
+                label: 'Customer',
+                value: '${checkout.customerName} • ${checkout.customerPhone}',
+              ),
+              const Divider(height: 20),
+              _BillInfoRow(
+                icon: Icons.location_on_outlined,
+                label: 'Deliver to',
+                value: checkout.deliveryAddress,
+              ),
+              const Divider(height: 20),
+              _BillInfoRow(
+                icon: Icons.home_work_outlined,
+                label: 'Billing address',
+                value: checkout.sameAsDelivery
+                    ? 'Same as delivery address'
+                    : checkout.billingAddressForOrder,
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.mintLight,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.route_rounded,
+                      size: 15,
+                      color: AppColors.leaf,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      'Road distance: ${formatDistance(checkout.distanceKm ?? 0)}',
+                      style: textTheme.bodySmall?.copyWith(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.forest,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
-        const Divider(height: 24),
-        _summaryRow('Subtotal', cart.subtotal),
-        const SizedBox(height: 4),
-        _summaryRow('Delivery fee', deliveryFee),
-        const Divider(height: 24),
-        _summaryRow('Total', total, emphasize: true),
-        const SizedBox(height: 24),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: () {
-                  setState(() {
-                    _step = 0;
-                  });
-                },
-                child: const Text('Back'),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: FilledButton(
-                onPressed: () {
-                  setState(() {
-                    _step = 2;
-                  });
-                },
-                child: const Text('Continue to payment'),
-              ),
-            ),
-          ],
+        const SizedBox(height: 18),
+        const SectionHeader(title: 'Items'),
+        const SizedBox(height: 8),
+        AppCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              for (var i = 0; i < items.length; i++) ...[
+                _CheckoutItemRow(
+                  item: items[i],
+                  lineTotal: cart.lineTotal(items[i]),
+                ),
+                if (i < items.length - 1) const Divider(height: 18),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        AppCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              _summaryRow('Subtotal', cart.subtotal),
+              const SizedBox(height: 8),
+              _summaryRow('Delivery fee', deliveryFee),
+              const Divider(height: 22),
+              _summaryRow('Total', total, emphasize: true),
+            ],
+          ),
         ),
       ],
     );
@@ -492,127 +637,162 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
   Widget _buildPaymentStep(CheckoutProvider checkout, CartProvider cart) {
     final isCard = checkout.paymentMethod == 'card';
-    final total = checkout.totalFor(cart.items);
+    final textTheme = Theme.of(context).textTheme;
 
     return Form(
       key: _paymentFormKey,
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
         children: [
           Text(
-            'Choose a payment method',
-            style: Theme.of(context).textTheme.titleLarge,
+            'How would you like to pay?',
+            style: textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: AppColors.charcoal,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Choose how you want to pay for this order.',
+            style: textTheme.bodySmall?.copyWith(
+              color: AppColors.textSecondary,
+              fontSize: 12.5,
+            ),
+          ),
+          const SizedBox(height: 16),
+          _PaymentMethodCard(
+            title: 'Cash on Delivery',
+            subtitle: 'Pay the rider in cash when your order arrives.',
+            icon: Icons.payments_outlined,
+            selected: checkout.paymentMethod == 'cod',
+            onTap: () => _selectPayment('cod'),
           ),
           const SizedBox(height: 12),
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            children: [
-              ChoiceChip(
-                label: const Text('Cash on Delivery'),
-                selected: checkout.paymentMethod == 'cod',
-                onSelected: (_) => _selectPayment('cod'),
-              ),
-              ChoiceChip(
-                label: const Text('Card (simulated)'),
-                selected: isCard,
-                onSelected: (_) => _selectPayment('card'),
-              ),
-            ],
+          _PaymentMethodCard(
+            title: 'Card (simulated)',
+            subtitle:
+                'Enter your card details below; nothing is stored or sent.',
+            icon: Icons.credit_card_rounded,
+            selected: isCard,
+            onTap: () => _selectPayment('card'),
           ),
           if (_showPaymentError && checkout.paymentMethod == null) ...[
-            const SizedBox(height: 8),
-            Text(
-              'Please choose a payment method.',
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                const Icon(
+                  Icons.info_outline_rounded,
+                  size: 16,
+                  color: AppColors.error,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Please choose a payment method.',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: AppColors.error,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
           if (isCard) ...[
             const SizedBox(height: 16),
-            TextFormField(
-              controller: _cardNumberController,
-              keyboardType: TextInputType.number,
-              obscureText: true,
-              enableSuggestions: false,
-              autocorrect: false,
-              inputFormatters: [
-                FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(16),
-              ],
-              decoration: const InputDecoration(
-                labelText: 'Card number',
-                hintText: '16 digits',
-                border: OutlineInputBorder(),
+            AppCard(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  TextFormField(
+                    controller: _cardNumberController,
+                    keyboardType: TextInputType.number,
+                    obscureText: true,
+                    enableSuggestions: false,
+                    autocorrect: false,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(16),
+                    ],
+                    decoration: const InputDecoration(
+                      labelText: 'Card number',
+                      hintText: '16 digits',
+                      prefixIcon: Icon(Icons.credit_card_rounded),
+                    ),
+                    validator: Validators.cardNumber,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _pinController,
+                    keyboardType: TextInputType.number,
+                    obscureText: true,
+                    enableSuggestions: false,
+                    autocorrect: false,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(4),
+                    ],
+                    decoration: const InputDecoration(
+                      labelText: 'PIN',
+                      hintText: '4 digits',
+                      prefixIcon: Icon(Icons.lock_outline_rounded),
+                    ),
+                    validator: Validators.cardPin,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _cvvController,
+                    keyboardType: TextInputType.number,
+                    obscureText: true,
+                    enableSuggestions: false,
+                    autocorrect: false,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(3),
+                    ],
+                    decoration: const InputDecoration(
+                      labelText: 'CVV',
+                      hintText: '3 digits',
+                      prefixIcon: Icon(Icons.shield_outlined),
+                    ),
+                    validator: Validators.cvv,
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.mintLight,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Text(
+                      'Card checkout is simulated. The card number, PIN and CVV '
+                      'are never stored or sent anywhere.',
+                      style: textTheme.bodySmall?.copyWith(
+                        fontSize: 12,
+                        height: 1.4,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              validator: Validators.cardNumber,
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _pinController,
-              keyboardType: TextInputType.number,
-              obscureText: true,
-              enableSuggestions: false,
-              autocorrect: false,
-              inputFormatters: [
-                FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(4),
-              ],
-              decoration: const InputDecoration(
-                labelText: 'PIN',
-                hintText: '4 digits',
-                border: OutlineInputBorder(),
-              ),
-              validator: Validators.cardPin,
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _cvvController,
-              keyboardType: TextInputType.number,
-              obscureText: true,
-              enableSuggestions: false,
-              autocorrect: false,
-              inputFormatters: [
-                FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(3),
-              ],
-              decoration: const InputDecoration(
-                labelText: 'CVV',
-                hintText: '3 digits',
-                border: OutlineInputBorder(),
-              ),
-              validator: Validators.cvv,
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Card payment is simulated. The card number, PIN and CVV are '
-              'never stored or sent anywhere.',
             ),
           ],
-          const Divider(height: 32),
-          _summaryRow('Total', total, emphasize: true),
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: checkout.isPlacingOrder ? null : _placeOrder,
-            icon: checkout.isPlacingOrder
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.lock_outline),
-            label: Text(
-              checkout.isPlacingOrder ? 'Placing order...' : 'Place order',
+          const SizedBox(height: 14),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: checkout.isPlacingOrder
+                  ? null
+                  : () {
+                      setState(() {
+                        _step = 1;
+                      });
+                    },
+              icon: const Icon(Icons.chevron_left_rounded),
+              label: const Text('Back to bill'),
             ),
-          ),
-          TextButton(
-            onPressed: checkout.isPlacingOrder
-                ? null
-                : () {
-                    setState(() {
-                      _step = 1;
-                    });
-                  },
-            child: const Text('Back to bill'),
           ),
         ],
       ),
@@ -620,13 +800,679 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   }
 
   Widget _summaryRow(String label, double amount, {bool emphasize = false}) {
-    final style = emphasize
-        ? Theme.of(context).textTheme.titleMedium
-        : Theme.of(context).textTheme.bodyLarge;
+    final textTheme = Theme.of(context).textTheme;
+    final labelStyle = emphasize
+        ? textTheme.titleMedium?.copyWith(
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+            color: AppColors.charcoal,
+          )
+        : textTheme.bodyMedium?.copyWith(
+            fontSize: 13,
+            color: AppColors.textSecondary,
+          );
+    final valueStyle = emphasize
+        ? textTheme.titleLarge?.copyWith(
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
+            color: AppColors.forestDark,
+          )
+        : textTheme.bodyMedium?.copyWith(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
+            color: AppColors.charcoal,
+          );
     return Row(
       children: [
-        Expanded(child: Text(label, style: style)),
-        Text(formatMoney(amount), style: style),
+        Expanded(child: Text(label, style: labelStyle)),
+        Text(formatMoney(amount), style: valueStyle),
+      ],
+    );
+  }
+}
+
+class _StepProgressBottom extends StatelessWidget
+    implements PreferredSizeWidget {
+  const _StepProgressBottom({required this.step});
+
+  final int step;
+
+  @override
+  Size get preferredSize => const Size.fromHeight(44);
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              for (var i = 0; i < 3; i++) ...[
+                Expanded(
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: i <= step
+                          ? AppColors.limeBright
+                          : Colors.white.withValues(alpha: 0.22),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+                if (i < 2) const SizedBox(width: 6),
+              ],
+            ],
+          ),
+          const SizedBox(height: 7),
+          Text(
+            'Step ${step + 1} of 3',
+            style: textTheme.labelSmall?.copyWith(
+              color: Colors.white.withValues(alpha: 0.86),
+              fontWeight: FontWeight.w600,
+              fontSize: 11.5,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MapPreviewCard extends StatelessWidget {
+  const _MapPreviewCard({required this.distance, required this.onPick});
+
+  final double? distance;
+  final VoidCallback onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasPin = distance != null;
+    final textTheme = Theme.of(context).textTheme;
+    return AppCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: const BoxDecoration(
+                  color: AppColors.mint,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.map_outlined,
+                  size: 18,
+                  color: AppColors.forest,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      hasPin ? 'Delivery pin selected' : 'Delivery location',
+                      style: textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.charcoal,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      hasPin ? 'Road distance: ${formatDistance(distance!)}' : 'Choose your pin so we can calculate the road distance.',
+                      style: textTheme.bodySmall?.copyWith(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(18),
+            child: SizedBox(
+              height: 132,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = constraints.maxWidth;
+                  final height = constraints.maxHeight;
+                  const storeAnchor = Offset(0.22, 0.72);
+                  const destAnchor = Offset(0.78, 0.3);
+                  return Stack(
+                    children: [
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: const BoxDecoration(
+                            gradient: AppColors.softMintGradient,
+                          ),
+                          child: CustomPaint(
+                            painter: _MapPreviewPainter(hasRoute: hasPin),
+                          ),
+                        ),
+                      ),
+                      if (!hasPin)
+                        Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 40,
+                                height: 40,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.86),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.pin_drop_outlined,
+                                  color: AppColors.leaf,
+                                  size: 21,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                'No delivery pin yet',
+                                style: textTheme.bodySmall?.copyWith(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else ...[
+                        Positioned(
+                          left: width * storeAnchor.dx - 17,
+                          top: height * storeAnchor.dy - 17,
+                          child: const _PreviewMarker(
+                            background: AppColors.forest,
+                            icon: Icons.storefront_rounded,
+                          ),
+                        ),
+                        Positioned(
+                          left: width * destAnchor.dx - 17,
+                          top: height * destAnchor.dy - 17,
+                          child: const _PreviewMarker(
+                            background: AppColors.leaf,
+                            icon: Icons.home_rounded,
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: onPick,
+            icon: const Icon(Icons.pin_drop_outlined, size: 19),
+            label: const Text('Choose on map'),
+          ),
+          if (hasPin) ...[
+            const SizedBox(height: 8),
+            Text(
+              'The final delivery fee is shown on the bill before payment.',
+              style: textTheme.bodySmall?.copyWith(
+                fontSize: 12,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _PreviewMarker extends StatelessWidget {
+  const _PreviewMarker({required this.background, required this.icon});
+
+  final Color background;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 34,
+      height: 34,
+      decoration: BoxDecoration(
+        color: background,
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white, width: 2.4),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x33206A2A),
+            blurRadius: 10,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Icon(icon, color: Colors.white, size: 17),
+    );
+  }
+}
+
+class _MapPreviewPainter extends CustomPainter {
+  const _MapPreviewPainter({required this.hasRoute});
+
+  final bool hasRoute;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final roadPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.72)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 10
+      ..strokeCap = StrokeCap.round;
+    final thinRoadPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.55)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 5
+      ..strokeCap = StrokeCap.round;
+
+    final road = Path()
+      ..moveTo(-8, size.height * 0.78)
+      ..quadraticBezierTo(
+        size.width * 0.32,
+        size.height * 0.2,
+        size.width + 8,
+        size.height * 0.42,
+      );
+    canvas.drawPath(road, roadPaint);
+
+    final crossRoad = Path()
+      ..moveTo(size.width * 0.62, -8)
+      ..quadraticBezierTo(
+        size.width * 0.55,
+        size.height * 0.55,
+        size.width * 0.18,
+        size.height + 8,
+      );
+    canvas.drawPath(crossRoad, thinRoadPaint);
+
+    final blockPaint = Paint()
+      ..color = AppColors.mint.withValues(alpha: 0.55)
+      ..style = PaintingStyle.fill;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          size.width * 0.06,
+          size.height * 0.08,
+          size.width * 0.22,
+          size.height * 0.2,
+        ),
+        const Radius.circular(10),
+      ),
+      blockPaint,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          size.width * 0.72,
+          size.height * 0.62,
+          size.width * 0.22,
+          size.height * 0.26,
+        ),
+        const Radius.circular(10),
+      ),
+      blockPaint,
+    );
+
+    if (hasRoute) {
+      final routePaint = Paint()
+        ..color = AppColors.leaf
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.4
+        ..strokeCap = StrokeCap.round;
+      final route = Path()
+        ..moveTo(size.width * 0.22, size.height * 0.72)
+        ..cubicTo(
+          size.width * 0.42,
+          size.height * 0.55,
+          size.width * 0.52,
+          size.height * 0.42,
+          size.width * 0.78,
+          size.height * 0.3,
+        );
+      canvas.drawPath(route, routePaint);
+
+      final dashPaint = Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4
+        ..strokeCap = StrokeCap.round;
+      canvas.drawPath(route, dashPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _MapPreviewPainter oldDelegate) {
+    return oldDelegate.hasRoute != hasRoute;
+  }
+}
+
+class _BillInfoRow extends StatelessWidget {
+  const _BillInfoRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 34,
+          height: 34,
+          decoration: const BoxDecoration(
+            color: AppColors.mintLight,
+            shape: BoxShape.circle,
+          ),
+          child: Icon(icon, size: 18, color: AppColors.forest),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: textTheme.bodySmall?.copyWith(
+                  fontSize: 11.5,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                value,
+                style: textTheme.bodyMedium?.copyWith(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: AppColors.charcoal,
+                  height: 1.35,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CheckoutItemRow extends StatelessWidget {
+  const _CheckoutItemRow({required this.item, required this.lineTotal});
+
+  final CartItem item;
+  final double lineTotal;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final product = item.product;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        SizedBox(
+          width: 54,
+          height: 54,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              ProductImage(
+                product: product,
+                size: 48,
+                radius: 14,
+                padding: 3,
+                fit: BoxFit.contain,
+              ),
+              Positioned(
+                right: -2,
+                bottom: -2,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.forest,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.white, width: 1.5),
+                  ),
+                  child: Text(
+                    '${formatQuantity(item.quantity)}×',
+                    style: textTheme.labelSmall?.copyWith(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                      height: 1.1,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                product.name,
+                style: textTheme.titleSmall?.copyWith(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.charcoal,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '${formatQuantity(item.quantity)} ${product.unit} x '
+                '${formatMoney(product.price)}',
+                style: textTheme.bodySmall?.copyWith(
+                  fontSize: 12,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          formatMoney(lineTotal),
+          style: textTheme.titleSmall?.copyWith(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
+            color: AppColors.charcoal,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PaymentMethodCard extends StatelessWidget {
+  const _PaymentMethodCard({
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(22),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            gradient: selected ? AppColors.softMintGradient : null,
+            color: selected ? null : AppColors.surface,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: selected ? AppColors.leaf : AppColors.border,
+              width: selected ? 1.6 : 1,
+            ),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0D0B1F10),
+                blurRadius: 14,
+                offset: Offset(0, 5),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: selected ? AppColors.leaf : AppColors.mint,
+                  borderRadius: BorderRadius.circular(15),
+                ),
+                child: Icon(
+                  icon,
+                  size: 22,
+                  color: selected ? Colors.white : AppColors.forest,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: textTheme.titleSmall?.copyWith(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.charcoal,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: textTheme.bodySmall?.copyWith(
+                        fontSize: 12,
+                        height: 1.35,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: selected ? AppColors.ctaGradient : null,
+                  color: selected ? null : AppColors.fieldFill,
+                  border: Border.all(
+                    color: selected
+                        ? Colors.transparent
+                        : AppColors.borderStrong,
+                    width: 1.4,
+                  ),
+                ),
+                child: selected
+                    ? const Icon(
+                        Icons.check_rounded,
+                        size: 16,
+                        color: Colors.white,
+                      )
+                    : null,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PaymentBottomBar extends StatelessWidget {
+  const _PaymentBottomBar({
+    required this.checkout,
+    required this.total,
+    required this.onPlaceOrder,
+  });
+
+  final CheckoutProvider checkout;
+  final double total;
+  final VoidCallback onPlaceOrder;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return Row(
+      children: [
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Total',
+              style: textTheme.bodySmall?.copyWith(
+                fontSize: 11.5,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              formatMoney(total),
+              style: textTheme.titleLarge?.copyWith(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: AppColors.forestDark,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: GradientButton(
+            label: checkout.isPlacingOrder ? 'Placing order...' : 'Place order',
+            icon: checkout.isPlacingOrder ? null : Icons.lock_outline_rounded,
+            height: 54,
+            isLoading: checkout.isPlacingOrder,
+            onPressed: checkout.isPlacingOrder ? null : onPlaceOrder,
+          ),
+        ),
       ],
     );
   }

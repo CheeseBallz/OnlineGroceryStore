@@ -7,6 +7,7 @@ class UserProfile {
     required this.email,
     this.username = '',
     this.phone = '',
+    this.address = '',
     this.createdAt,
   });
 
@@ -17,6 +18,9 @@ class UserProfile {
   /// Required before checkout; may be added later from the profile.
   final String phone;
 
+  /// Saved delivery address shown as "Deliver to" on the customer home.
+  final String address;
+
   final DateTime? createdAt;
 
   factory UserProfile.fromMap(Map<String, dynamic> map) {
@@ -26,6 +30,7 @@ class UserProfile {
       email: map['email'] as String? ?? '',
       username: map['username'] as String? ?? '',
       phone: map['phone'] as String? ?? '',
+      address: map['address'] as String? ?? '',
       createdAt: createdAtValue is Timestamp ? createdAtValue.toDate() : null,
     );
   }
@@ -36,6 +41,7 @@ class UserProfile {
       'email': email,
       'username': username,
       'phone': phone,
+      'address': address,
     };
   }
 }

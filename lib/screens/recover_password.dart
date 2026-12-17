@@ -2,7 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/auth_provider.dart';
+import '../theme/app_colors.dart';
 import '../utils/validators.dart';
+import '../widgets/app_card.dart';
+import '../widgets/gradient_app_bar.dart';
+import '../widgets/gradient_button.dart';
 
 class RecoverPasswordScreen extends StatefulWidget {
   const RecoverPasswordScreen({super.key});
@@ -67,60 +71,102 @@ class _RecoverPasswordScreenState extends State<RecoverPasswordScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
+    final textTheme = Theme.of(context).textTheme;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Recover password')),
+      backgroundColor: AppColors.background,
+      appBar: const GradientAppBar(title: 'Recover password'),
       body: SafeArea(
+        top: false,
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.fromLTRB(20, 22, 20, 28),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
+              constraints: const BoxConstraints(maxWidth: 440),
               child: Form(
                 key: _formKey,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Icon(Icons.lock_reset, size: 56),
+                    Center(
+                      child: Container(
+                        width: 76,
+                        height: 76,
+                        decoration: BoxDecoration(
+                          gradient: AppColors.softMintGradient,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: const Icon(
+                          Icons.lock_reset_rounded,
+                          size: 38,
+                          color: AppColors.leaf,
+                        ),
+                      ),
+                    ),
                     const SizedBox(height: 16),
+                    Text(
+                      'Forgot your password?',
+                      textAlign: TextAlign.center,
+                      style: textTheme.titleLarge?.copyWith(
+                        fontSize: 21,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.charcoal,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     Text(
                       'Enter the email address for your account. We will send '
                       'a password reset link if the account exists.',
-                      style: Theme.of(context).textTheme.bodyLarge,
-                    ),
-                    const SizedBox(height: 20),
-                    TextFormField(
-                      controller: _emailController,
-                      keyboardType: TextInputType.emailAddress,
-                      textInputAction: TextInputAction.done,
-                      autofillHints: const [AutofillHints.email],
-                      decoration: const InputDecoration(
-                        labelText: 'Email',
-                        prefixIcon: Icon(Icons.email_outlined),
+                      textAlign: TextAlign.center,
+                      style: textTheme.bodyMedium?.copyWith(
+                        fontSize: 13,
+                        height: 1.5,
+                        color: AppColors.textSecondary,
                       ),
-                      validator: Validators.email,
-                      onFieldSubmitted: (_) {
-                        if (!auth.isBusy) {
-                          _submit();
-                        }
-                      },
                     ),
                     const SizedBox(height: 20),
-                    FilledButton(
-                      onPressed: auth.isBusy ? null : _submit,
-                      child: auth.isBusy
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('Send reset link'),
+                    AppCard(
+                      padding: const EdgeInsets.all(18),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextFormField(
+                            controller: _emailController,
+                            keyboardType: TextInputType.emailAddress,
+                            textInputAction: TextInputAction.done,
+                            autofillHints: const [AutofillHints.email],
+                            decoration: const InputDecoration(
+                              labelText: 'Email',
+                              prefixIcon: Icon(Icons.email_outlined),
+                            ),
+                            validator: Validators.email,
+                            onFieldSubmitted: (_) {
+                              if (!auth.isBusy) {
+                                _submit();
+                              }
+                            },
+                          ),
+                          const SizedBox(height: 18),
+                          GradientButton(
+                            label: 'Send reset link',
+                            icon: Icons.send_rounded,
+                            isLoading: auth.isBusy,
+                            onPressed: auth.isBusy ? null : _submit,
+                          ),
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: 12),
-                    const Text(
+                    const SizedBox(height: 16),
+                    Text(
                       'For security, this screen never shows or recovers your '
                       'existing password.',
                       textAlign: TextAlign.center,
+                      style: textTheme.bodySmall?.copyWith(
+                        fontSize: 12,
+                        height: 1.45,
+                        color: AppColors.textSecondary,
+                      ),
                     ),
                   ],
                 ),

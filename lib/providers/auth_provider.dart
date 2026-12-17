@@ -23,9 +23,11 @@ class AuthProvider extends ChangeNotifier {
     RoleService? roleService,
     Duration cooldownDuration = const Duration(seconds: 30),
     Duration tickDuration = const Duration(seconds: 1),
+    Future<void> Function()? onBeforeLogout,
   }) : _roleService = roleService,
        _cooldownDuration = cooldownDuration,
-       _tickDuration = tickDuration {
+       _tickDuration = tickDuration,
+       _onBeforeLogout = onBeforeLogout {
     _subscription = _authService.authStateChanges.listen(
       _handleAuthState,
       onError: _handleAuthStreamError,
@@ -38,6 +40,7 @@ class AuthProvider extends ChangeNotifier {
   final RoleService? _roleService;
   final Duration _cooldownDuration;
   final Duration _tickDuration;
+  final Future<void> Function()? _onBeforeLogout;
 
   StreamSubscription<AuthUser?>? _subscription;
   StreamSubscription<UserAccess>? _accessSubscription;
@@ -94,26 +97,36 @@ class AuthProvider extends ChangeNotifier {
     _access = null;
     _status = AuthStatus.loading;
     _notify();
-    _accessSubscription = roleService.watchAccess(user.uid).listen(
-      (access) {
-        _access = access;
-        _status = AuthStatus.authenticated;
-        _notify();
-      },
-      onError: (Object error) {
-        _access = const UserAccess.user();
-        _status = AuthStatus.authenticated;
-        _errorMessage =
-            'Could not load account permissions. Some features may be unavailable.';
-        _notify();
-      },
-    );
+    _accessSubscription = roleService
+        .watchAccess(user.uid)
+        .listen(
+          (access) {
+            _access = access;
+            _status = AuthStatus.authenticated;
+            _notify();
+          },
+          onError: (Object error) {
+            _access = const UserAccess.user();
+            _status = AuthStatus.authenticated;
+            _errorMessage = 'Could not load account permissions. Some features may be unavailable.';
+            _notify();
+          },
+        );
   }
 
   void _handleAuthStreamError(Object error) {
     _status = AuthStatus.unauthenticated;
     _errorMessage = 'Your session could not be loaded. Please sign in again.';
     _notify();
+  }
+
+  /// Best-effort persistence preference applied before sign-in (web only).
+  Future<void> setKeepSignedIn(bool keep) async {
+    try {
+      await _authService.setKeepSignedIn(keep);
+    } catch (_) {
+      // Never block login because persistence could not be changed.
+    }
   }
 
   Future<bool> login(String email, String password) async {
@@ -204,6 +217,11 @@ class AuthProvider extends ChangeNotifier {
     _notify();
 
     try {
+      try {
+        await _onBeforeLogout?.call();
+      } catch (_) {
+        // Token cleanup must never block signing out.
+      }
       await _authService.signOut();
       _failedAttempts = 0;
       _stopCooldownTimer();
@@ -259,8 +277,7 @@ class AuthProvider extends ChangeNotifier {
       _errorMessage = failure.message;
       return false;
     } catch (_) {
-      _errorMessage =
-          'Could not create your rider account. Please try again.';
+      _errorMessage = 'Could not create your rider account. Please try again.';
       return false;
     } finally {
       _isBusy = false;
@@ -297,6 +314,35 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  Future<bool> updateAddress(String address) async {
+    final uid = _user?.uid;
+    if (uid == null) {
+      _errorMessage = 'You must be signed in to update your address.';
+      _notify();
+      return false;
+    }
+    if (_isBusy) {
+      return false;
+    }
+
+    _isBusy = true;
+    _errorMessage = null;
+    _notify();
+    try {
+      await _authService.updateAddress(uid: uid, address: address);
+      return true;
+    } on AuthFailure catch (failure) {
+      _errorMessage = failure.message;
+      return false;
+    } catch (_) {
+      _errorMessage = 'Could not save your address. Please retry.';
+      return false;
+    } finally {
+      _isBusy = false;
+      _notify();
+    }
+  }
+
   /// Re-subscribes to role documents after a manual refresh.
   void refreshAccess() {
     final user = _user;
@@ -308,20 +354,21 @@ class AuthProvider extends ChangeNotifier {
     _access = null;
     _status = AuthStatus.loading;
     _notify();
-    _accessSubscription = roleService.watchAccess(user.uid).listen(
-      (access) {
-        _access = access;
-        _status = AuthStatus.authenticated;
-        _notify();
-      },
-      onError: (Object error) {
-        _access = const UserAccess.user();
-        _status = AuthStatus.authenticated;
-        _errorMessage =
-            'Could not load account permissions. Some features may be unavailable.';
-        _notify();
-      },
-    );
+    _accessSubscription = roleService
+        .watchAccess(user.uid)
+        .listen(
+          (access) {
+            _access = access;
+            _status = AuthStatus.authenticated;
+            _notify();
+          },
+          onError: (Object error) {
+            _access = const UserAccess.user();
+            _status = AuthStatus.authenticated;
+            _errorMessage = 'Could not load account permissions. Some features may be unavailable.';
+            _notify();
+          },
+        );
   }
 
   Future<bool> sendPasswordResetEmail(String email) async {

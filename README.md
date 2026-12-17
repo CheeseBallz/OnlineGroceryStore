@@ -6,29 +6,46 @@ A three-role Android grocery delivery app built with **Flutter + Provider**,
 
 It expands the CS-281 C++ console project into:
 
-- **Customer** — sign up/login, browse a Firestore catalog, cart, map-pin
-  delivery location, road-distance delivery fee, checkout (COD or simulated
-  card), live My Orders, profile phone, complaints.
+- **Customer** — sign up/login, browse a Firestore catalog, cart, delivery
+  location picker with place search/current location, road-distance delivery
+  fee, checkout (COD or simulated card), live My Orders, 11-digit profile
+  phone, numbered-support complaints and push notifications when a rider
+  accepts an order.
 - **Admin** — predefined account only; manage products, rider applications,
-  approved riders, all orders and complaints.
+  approved riders, all orders and numbered complaints (each opens its own
+  full-screen detail/resolve page).
 - **Rider** — self-signup from the login screen, admin approval, available
   orders with full details, atomic claim, deliver, or return an order with a
-  required reason.
+  required reason. Returned orders reappear in **Available** for every rider,
+  including the rider who returned them.
 
 ## Current status
 
 - `flutter analyze`: **No issues found**
-- `flutter test`: **66 tests passed** (unit/service tests + one widget checkout
-  flow)
+- `flutter test`: **85 tests passed** (unit/service tests + widget checkout,
+  complaint detail and login tests)
 - Firebase project: `onlicerystore-7862c`
-- `firestore.rules`: **deployed to `onlicerystore-7862c` on 2026-12-17** using
-  `npx firebase-tools deploy --only firestore:rules`; the rules compiled
+- `firestore.rules`: **deployed to `onlicerystore-7862c` on 2026-12-17** with
+  `firebase deploy --only firestore:rules`; the rules include the
+  `users/{uid}/devices/{token}` FCM token subcollection and compiled
   successfully.
-- Android device run is still pending in this workspace because the Android
-  SDK/Java toolchain is not installed here. Run the demo checklist on a physical
-  Android phone before submission.
+- FCM order-accepted push: client registration, notification permission
+  handling, foreground local notifications, Android setup and Cloud Function
+  code (`functions/index.js`) are implemented and pass analyzer/tests. The
+  Cloud Function **still needs deployment** with
+  `firebase deploy --only functions`; that command is currently blocked
+  because project `onlicerystore-7862c` is on the free Spark plan and Firebase
+  requires the **Blaze (pay-as-you-go)** plan to enable Cloud Functions APIs.
+  Upgrade at
+  <https://console.firebase.google.com/project/onlicerystore-7862c/usage/details>
+  and rerun the deploy.
+- Release arm64 APK built at `build/app/outputs/flutter-apk/app-release.apk`
+  (with the Android SDK/Java toolchain found in this workspace). On-device
+  smoke testing is pending until a phone is connected to ADB.
 - ORS API key is **not committed**. Pass it at build/run time with
-  `--dart-define=ORS_API_KEY=<key>` and rotate it after the demo.
+  `--dart-define=ORS_API_KEY=<key>` and rotate it after the demo. Without a
+  key, the app falls back to public OpenStreetMap routing/search (OSRM +
+  Nominatim).
 - Admin bootstrap is manual in the Firebase Console (see
   [Admin bootstrap](#4-admin-bootstrap-required-once)).
 
@@ -40,7 +57,9 @@ It expands the CS-281 C++ console project into:
   so signup can never create an admin.
 - Profile stores name, email, username and phone. Phone can be added/edited
   later in Profile, but it is **required before checkout** and is saved to the
-  profile when continuing to the bill.
+  profile when continuing to the bill. Phone validation requires **exactly 11
+  digits** (inputs accept digits only and cap at 11) across checkout, profile
+  edit and rider signup/reapply.
 - Catalog is read live from Firestore `products` where `active == true`; the
   app only starts the catalog stream after authentication because product reads
   require a signed-in user.
@@ -48,9 +67,12 @@ It expands the CS-281 C++ console project into:
 - Cart supports duplicate merge, quantities > 0 up to 100 with at most 2 decimal
   places, remove with confirmation, and subtotal/weight calculation.
 - Checkout steps: **delivery details → bill summary → payment**.
-  - Delivery location is chosen by tapping an OpenStreetMap pin.
-  - Confirming the pin calls ORS reverse geocoding for an editable address and
-    ORS driving directions from the fixed store location for the road distance.
+  - Delivery location is chosen on an OpenStreetMap map picker with a pin,
+    **Use current location** (device GPS via `geolocator`) and a place-search
+    field (debounced Nominatim, or ORS/Pelias when `ORS_API_KEY` is present).
+  - Confirming the pin with **Use this location** calls ORS reverse geocoding
+    for an editable address and ORS driving directions from the fixed store
+    location for the road distance.
   - If routing fails, checkout stays blocked and shows **Retry**; it never
     silently falls back to a guessed fee.
   - Billing address has a same-as-delivery checkbox; when unchecked, a separate
@@ -66,8 +88,18 @@ It expands the CS-281 C++ console project into:
   statuses are `pending`, `assigned`, `delivered`, `cancelled`. The assigned
   rider's **name is visible**; rider phone is never shown or stored on the
   order.
-- Complaints (1–100 chars) are written to `complaints`; FAQ and local-only
-  star rating remain in Support.
+- Complaints (1–100 chars) are written to `complaints`; the Support tab no
+  longer has the "Rate your experience" section (FAQ remains).
+- The customer shell has a floating glassmorphic bottom navigation pill with a
+  gradient knob that animates between destinations with a horizontal
+  stretch/vertical squash motion. Scrollable customer tabs reserve bottom
+  clearance so content is never covered; the knob is hidden on the Shop page.
+- On entering the customer shell, Android 13+/iOS notification permission is
+  requested once if not determined. Profile shows notification status with
+  **Turn on** / **Settings** actions. Device FCM tokens are stored at
+  `users/{uid}/devices/{token}` and removed on logout. Foreground messages show
+  a local notification on the `grocery_orders` channel through
+  `flutter_local_notifications`.
 
 ### Admin (predefined only)
 
@@ -84,7 +116,9 @@ It expands the CS-281 C++ console project into:
     `riderRequests/{uid}` and the rider is moved to the disabled screen live.
   - **Orders**: view all orders with full details, assign/reassign an approved
     active rider, unassign, or cancel. Delivered/cancelled orders are closed.
-  - **Complaints**: filter unresolved only and mark complaints resolved.
+  - **Complaints**: filter unresolved only; each complaint is numbered
+    (`#1`, `#2`, …) in the displayed list and opens an independent full-screen
+    detail page with complaint/customer/time details and **Mark resolved**.
 
 ### Rider (self-signup from login screen)
 
@@ -96,18 +130,20 @@ It expands the CS-281 C++ console project into:
   back to `pending` for admin review. Approved riders cannot edit CNIC, license
   or vehicle details from the app, and rules deny those updates.
 - Rider panel:
-  - **Available**: pending orders that are not blocked for this rider, with full
-    customer/order details.
+  - **Available**: pending orders with full customer/order details. Returned
+    orders immediately reappear here for **every** rider, including the rider
+    who returned them.
   - **Accept order**: Firestore transaction atomically checks the order is
-    still pending, the rider is not blocked, then sets `assigned`, `riderId`,
-    `riderName` and `assignedAt`. Only the first rider succeeds.
+    still pending, then sets `assigned`, `riderId`, `riderName` and
+    `assignedAt`. Only the first rider succeeds.
   - **My deliveries**: orders assigned to this rider, including delivered
     history.
   - **Mark delivered**: assigned rider only; sets `delivered` and
     `deliveredAt`.
   - **Unable to deliver**: requires a reason; returns the order to `pending`,
-    logs a `deliveryAttempts` entry and adds the rider to `blockedRiderIds`, so
-    that rider can never reaccept the same order.
+    clears rider fields and logs a `deliveryAttempts` entry. The legacy
+    `blockedRiderIds` field is still readable on older orders but is ignored by
+    the app and rules, so any rider (including the returner) can accept again.
 - Roles and access are watched live through Firestore snapshots, so approval,
   rejection, disabling and reapply are reflected without logging out.
 
@@ -159,6 +195,22 @@ full change history.
 | `phone` | string | initially empty; editable in Profile/checkout; required before checkout |
 | `createdAt` | timestamp | server timestamp |
 | `updatedAt` | timestamp | set when phone is saved |
+
+### `users/{uid}/devices/{token}`
+
+One document per registered FCM device token; the token itself is the document
+ID (stored by `NotificationService` while signed in and deleted on logout).
+
+| Field | Type | Notes |
+|---|---|---|
+| `uid` | string | owner UID (matches `users/{uid}`) |
+| `token` | string | FCM registration token (same as document ID) |
+| `platform` | string | `android` / `ios` / `web` / etc. |
+| `updatedAt` | timestamp | server timestamp |
+
+Only the owning user can read/write these device documents (rules). The
+`notifyCustomerOnOrderAssigned` Cloud Function reads them with the Admin SDK
+and deletes tokens that FCM reports as invalid/unregistered.
 
 ### `roles/{uid}`
 
@@ -214,7 +266,7 @@ No stock count field.
 | `status` | string | `pending`, `assigned`, `delivered`, `cancelled` |
 | `riderId`, `riderName` | string/null | assigned rider; rider name shown to customer, no rider phone field |
 | `deliveryAttempts` | array of maps | `{riderId, riderName, reason, at}` |
-| `blockedRiderIds` | array of strings | riders who returned the order and may not reaccept it |
+| `blockedRiderIds` | array of strings | legacy field from earlier builds; still parsed/stored but **ignored** (returned orders are available to all riders) |
 | `assignedAt`, `deliveredAt`, `cancelledAt`, `createdAt`, `updatedAt` | timestamp/null | server timestamps where set by services |
 
 There is no discount, loyalty, card number/PIN/CVV or rider phone field.
@@ -234,7 +286,8 @@ There is no discount, loyalty, card number/PIN/CVV or rider phone field.
 `firestore.rules` (version 2) enforces:
 
 - `users/{uid}`: owner or admin read; owner create/update; admin update; delete
-  denied.
+  denied. Nested `users/{uid}/devices/{deviceId}` tokens are owner-only
+  read/create/update/delete.
 - `roles/{uid}`: owner or admin read; **only admin writes** (the first admin is
   created manually in the Console).
 - `riderRequests/{uid}`: owner/admin read; owner create as `pending` with the
@@ -245,16 +298,20 @@ There is no discount, loyalty, card number/PIN/CVV or rider phone field.
 - `orders/{id}`: signed-in customer create for own UID as `pending` with
   `riderId == null`; read by owner, admin, or rider when order is pending or
   assigned to that rider; update by admin, or by a rider performing only the
-  claim (`pending → assigned`), return (`assigned → pending` with attempts/block
-  fields), or deliver (`assigned → delivered`) transitions. Delete denied.
+  claim (`pending → assigned`), return (`assigned → pending` with attempts, and
+  legacy `blockedRiderIds` field allowed but ignored), or deliver
+  (`assigned → delivered`) transitions. Delete denied.
 - `complaints/{id}`: signed-in owner create with text 1–100 chars and
   `resolved == false`; admin read/update; delete denied.
 - Everything else denied.
 
 Totals and prices are computed on the client for this course project, so rules
 verify ownership, roles, statuses and allowed fields but **do not verify the
-delivery-fee arithmetic**. There are no Cloud Functions and no paid Firebase
-plan dependency.
+delivery-fee arithmetic**. The only Cloud Function is
+`notifyCustomerOnOrderAssigned` (`functions/index.js`, Node 22), which sends FCM
+pushes when an order becomes `assigned`; deploying it requires the **Blaze
+plan** (see section 6 of [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md)).
+Firestore rules still work on the Spark plan.
 
 ## Architecture
 
@@ -282,7 +339,11 @@ lib/
     order_service.dart          place/claim/return/deliver/admin transitions
     complaint_service.dart      submit/list/resolve complaints
     pricing_service.dart        pure-Dart distance/weight/item pricing
-    route_service.dart          ORS reverse geocode + directions
+    route_service.dart          ORS/Nominatim routing, reverse geocode, searchPlaces
+    location_service.dart       geolocator wrapper for current location
+    notification_service.dart   FCM tokens, permission states, foreground local alerts
+  theme/
+    layout_metrics.dart         floating customer nav clearance constants
   providers/
     auth_provider.dart          session, access stream, throttling, rider signup
     catalog_provider.dart       auth-aware live active-product stream
@@ -299,14 +360,20 @@ lib/
     rider_signup.dart, rider_status.dart
     admin/
       admin_home.dart, admin_products.dart, admin_riders.dart,
-      admin_orders.dart, admin_complaints.dart
+      admin_orders.dart, admin_complaints.dart, admin_complaint_detail.dart
+    customer/
+      customer_shell.dart      floating glass nav + notification sync
+      home_tab.dart, shop_tab.dart, cart_tab.dart, orders_tab.dart,
+      support_tab.dart, profile_tab.dart
     rider/
       rider_home.dart, rider_order_detail.dart
   utils/
     validators.dart, formatters.dart
   widgets/
-    add_to_cart_dialog.dart, cart_badge_button.dart, product_tile.dart,
-    order_details.dart
+    ...                         shared themed UI components
+functions/
+  index.js                      notifyCustomerOnOrderAssigned FCM trigger
+  package.json
 test/
   pricing_service_test.dart
   validators_test.dart
@@ -371,7 +438,7 @@ Firebase/HTTP error mapping and retry messages in one place.
 |---|---|
 | Email | simple `name@domain.tld` pattern |
 | Password | ≥ 6 chars, ≥ 1 digit, ≥ 1 of `! @ # $ % &` |
-| Phone | 10–15 digits after removing non-digits; required before checkout |
+| Phone | **exactly 11 digits** after removing non-digits; digits-only input capped at 11; required before checkout and on rider signup/reapply |
 | CNIC | exactly 13 digits |
 | License number | trimmed, at least 4 characters |
 | Vehicle number | trimmed, at least 3 characters |
@@ -446,7 +513,7 @@ Admin is intentionally not available through signup.
    active switch. Product reads require authentication, so the customer
    catalog loads only after sign-in.
 
-### 6. Run with the ORS key
+### 6. Run (optional ORS key)
 
 ```powershell
 flutter devices
@@ -456,9 +523,56 @@ flutter run -d <device-id> --dart-define=ORS_API_KEY=<your-ors-key>
 - Do **not** commit the ORS key or put it in source. Rotate it after the demo.
 - Android Studio: add `--dart-define=ORS_API_KEY=<your-ors-key>` to the run
   configuration's **Additional run args**.
-- Without the key, the map picker still opens, but confirming a pin shows the
-  configuration error and checkout remains blocked; it does not guess a fee.
+- When `ORS_API_KEY` is provided, ORS/Pelias handles routing, reverse
+  geocoding and place search. Without it, the app automatically uses the
+  keyless OpenStreetMap fallback (OSRM demo for road distance, Nominatim for
+  address labels and place search).
+- The map picker also offers **Use current location** using device GPS
+  (`geolocator`); location permission is requested at that moment. Confirming
+  with **Use this location** computes address/distance and returns the chosen
+  pin to checkout.
+- If routing is unreachable, the map picker shows an error with Retry and
+  checkout stays blocked; it does not guess a fee.
 - The fixed store coordinates are in `lib/config/app_config.dart`.
+
+### 7. Push notifications (FCM + Cloud Function)
+
+Order-accepted notifications use Firebase Cloud Messaging with a Firestore
+trigger Cloud Function in `functions/index.js`
+(`notifyCustomerOnOrderAssigned`):
+
+- When `orders/{orderId}` becomes `status: "assigned"` (with a rider), the
+  function reads device tokens from `users/{customerUid}/devices/*` and sends
+  a multicast notification with title/body naming the rider and tracking ID.
+- Invalid/unregistered tokens returned by FCM are pruned automatically.
+- On the client, `NotificationService` requests Android 13+/iOS notification
+  permission once when entering the customer shell, stores the FCM token under
+  `users/{uid}/devices/{token}`, listens for token refresh, shows foreground
+  messages through local notification channel `grocery_orders`, and removes the
+  device token before logout. Profile shows notification status and
+  **Turn on** / **Settings** actions.
+- `firestore.rules` for the device-token subcollection are already deployed.
+
+**Cloud Function deployment requires the Blaze (pay-as-you-go) plan.** The
+first deploy attempt on 2026-12-17 was blocked by Firebase because
+`cloudfunctions.googleapis.com` / `cloudbuild.googleapis.com` require Blaze.
+After upgrading the project from Spark to Blaze at
+<https://console.firebase.google.com/project/onlicerystore-7862c/usage/details>:
+
+```powershell
+cd functions
+npm install
+cd ..
+firebase deploy --only functions --project onlicerystore-7862c
+```
+
+Cloud Functions uses Node 22 (`firebase-functions ^7.4.1`,
+`firebase-admin ^14.7.0`) with dependency install performed by the Firebase
+CLI. Verify the function exists in Firebase Console → Functions, then sign in
+as a customer device, accept the notification prompt, and trigger an order
+assignment (rider Accept or admin Assign) to confirm the push arrives. Until
+the function is deployed, no push is sent; the in-app rider/order UI still
+works.
 
 ## Tests
 
@@ -467,21 +581,23 @@ flutter analyze
 flutter test
 ```
 
-The suite uses fakes and never touches real Firebase. Current result: **66
+The suite uses fakes and never touches real Firebase. Current result: **85
 tests passed**.
 
 | Test file | Covers |
 |---|---|
 | `pricing_service_test.dart` | distance tiers, weight tiers, item tiers, combined fee, total, rounding, empty cart |
-| `validators_test.dart` | password, email, phone, CNIC, license/vehicle, card/PIN/CVV, quantity, address, complaint |
+| `validators_test.dart` | password, email, exactly-11-digit phone, CNIC, license/vehicle, card/PIN/CVV, quantity, address, complaint |
 | `catalog_test.dart` | 20 starter products, unique names, valid prices/weights/categories |
 | `cart_provider_test.dart` | add, duplicate merge, 100 cap, weight/subtotal, remove, clear, logout/account reset |
-| `auth_provider_test.dart` | failed attempts, 3-attempt cooldown, expiry, success reset, generic recovery |
+| `auth_provider_test.dart` | failed attempts, 3-attempt cooldown, expiry, success reset, generic recovery, logout device cleanup ordering/error resilience |
+| `login_screen_test.dart` | login validation and keep-me-signed-in UI |
 | `checkout_provider_test.dart` | calculated fee/order build, TRK ID, same-as-delivery, phone/map-pin/payment requirements, failure state |
 | `checkout_flow_test.dart` | widget flow: delivery details → bill → payment → success, order saved, cart cleared |
-| `order_service_test.dart` | pending order shape/server timestamps, no card fields, atomic first claim, second claim rejected, return reason/attempt/block, delivered/closed rules, admin assign/unassign/cancel |
+| `order_service_test.dart` | pending order shape/server timestamps, no card fields, atomic first claim, second claim rejected, return attempt logged and returned order available to the returner, delivered/closed rules, admin assign/unassign/cancel |
 | `role_service_test.dart` | pending access, approval writes role/request, reject + reapply, disable both docs, approved rider stream, live `watchAccess` transition |
-| `route_service_test.dart` | current `api.heigit.org` Pelias reverse + ORS directions URLs, response parsing, missing-key block, friendly failure |
+| `route_service_test.dart` | current `api.heigit.org` Pelias reverse + ORS directions URLs, response parsing, missing-key block, keyless OSRM/Nominatim fallback, Pelias/Nominatim place search and friendly failures |
+| `admin_complaints_test.dart` | displayed complaint numbering (`#1`, `#2`, …), resolving on independent detail page, resolved-filter renumbering |
 
 ## Known limitations and assumptions
 
@@ -512,44 +628,70 @@ tests passed**.
   the rider pending pool. New orders use `pending/assigned/delivered/cancelled`.
 - **Manual admin bootstrap.** There is no admin signup or admin-management UI;
   the first admin role is created in the Console as above.
-- **Physical Android run pending.** This workspace has `flutter analyze` and
-  tests clean, but no Android SDK/Java toolchain for an APK/device run. Complete
-  the checklist on a physical phone.
+- **Cloud Function not yet deployed.** The FCM order-accepted push function
+  and client token/permission handling are implemented, but project
+  `onlicerystore-7862c` is currently on the Spark plan. Firebase requires Blaze
+  billing to deploy Cloud Functions; until upgraded/deployed, no background
+  push is delivered. Foreground/in-app status still updates via Firestore.
+- **Physical Android device smoke test pending.** The release arm64 APK built
+  successfully (`build/app/outputs/flutter-apk/app-release.apk`), but no phone
+  was attached to ADB during the final verification session. Install and run
+  the demo checklist below on a physical device before submission.
+- **Notification delivery depends on OS permission and network.** If the user
+  permanently denies notifications on iOS or Android, Profile shows
+  **Settings** to open app settings; tokens are removed while permission is
+  denied and re-registered when granted.
 - **No product or rider photos** by scope.
 
 ## Demo checklist
 
 1. Firebase Console: Email/Password enabled; `roles/{adminUid}` exists with
-   `role: "admin"`, `active: true`; rules are the deployed version.
-2. `flutter pub get`, `flutter analyze`, `flutter test` — clean, 66 passing.
+   `role: "admin"`, `active: true`; rules are the deployed version; Blaze plan
+   enabled and `notifyCustomerOnOrderAssigned` deployed (for push).
+2. `flutter pub get`, `flutter analyze`, `flutter test` — clean, 85 passing.
 3. Admin sign-in → Products → Seed starter catalog → verify 20 products in
    Firestore; edit a product's hidden weight; hide one and confirm it disappears
    from customer browsing.
-4. Customer signup/login → My Orders empty; browse catalog; add items; merge a
-   duplicate; remove one.
-5. Checkout without phone / without map pin → blocked with clear messages. Add
-   phone in Profile or at checkout; choose map pin → confirm ORS address and
-   distance; verify route failure shows Retry if network/key is unavailable.
-6. Check bill shows only final delivery fee; test same-as-delivery checked and
+4. Customer signup/login → floating glass nav pill visible with sliding
+   squash/stretch knob; notification permission prompt appears once (Android
+   13+/iOS); My Orders empty; browse catalog; add items; merge a duplicate;
+   remove one. Check Profile notification status On/Turn on/Settings.
+5. Customer signup phone: verify fewer/more than 11 digits is rejected and
+   inputs accept digits only (same rule in Profile edit and rider signup/reapply).
+6. Checkout without phone / without map pin → blocked with clear messages. Add
+   phone in Profile or at checkout; open map picker; test place search by text
+   (keyless Nominatim, or ORS/Pelias with key), **Use current location** (GPS
+   permission prompt), and pin tap; tap **Use this location** → ORS address and
+   distance; verify route failure shows Retry when offline.
+7. Check bill shows only final delivery fee; test same-as-delivery checked and
    unchecked; choose COD or Card; place order. Confirm:
    - success screen shows `TRK####` and Pending;
    - cart cleared; Back cannot return to checkout;
    - `orders/{id}` has calculated fee, pending status, no card fields;
    - My Orders lists it live.
-7. Rider signup from login screen → pending screen; admin sees application →
-   approve; rider app switches to rider panel live.
-8. Rider accepts available order → order becomes assigned; customer My Orders
-   shows Assigned and rider name (no phone). Try a second rider: claim rejected.
-9. Rider **Unable to deliver** with reason → order returns to pending, attempt
-   logged, blocked rider no longer sees it; second rider can accept. Mark
-   delivered → customer sees Delivered; admin sees closed order.
-10. Admin orders: assign/reassign/unassign a pending/assigned order; cancel an
+8. Rider signup from login screen with 11-digit phone → pending screen; admin
+   sees application → approve; rider app switches to rider panel live.
+9. Rider accepts available order → order becomes assigned; customer My Orders
+   shows Assigned and rider name (no phone). If Cloud Function is deployed, the
+   customer device receives the “Rider accepted your order” push (foreground
+   shows local notification; background/tray also works). Try a second rider:
+   claim rejected.
+10. Rider **Unable to deliver** with reason → order returns to pending, attempt
+    logged in `deliveryAttempts`; the same rider sees it in **Available** again
+    and can accept it (as can any other rider). Mark delivered → customer sees
+    Delivered; admin sees closed order.
+11. Admin orders: assign/reassign/unassign a pending/assigned order; cancel an
     order and confirm customer status Cancelled. Disable a rider and confirm the
     rider app shows Account disabled; send password reset email.
-11. Reject a rider application; rider sees rejected screen; edit/reapply; admin
+12. Reject a rider application; rider sees rejected screen; edit/reapply; admin
     sees pending again.
-12. Submit a complaint as customer; admin marks resolved; verify filter.
-13. Logout and log in as another account; confirm cart/checkout state is empty.
+13. Submit a complaint as customer (Support has no rating section; FAQ remains);
+    admin sees complaints numbered `#1`, `#2`, … in the displayed filter; tap
+    one to open its independent detail page and mark resolved; confirm filter
+    changes numbering.
+14. Logout and log in as another account; confirm cart/checkout state is empty
+    AND the previous token was removed from `users/{uid}/devices` (device
+    documents require owner rules).
 
 ## Documentation
 

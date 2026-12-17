@@ -100,36 +100,39 @@ void main() {
     expect(keys.any((key) => key.contains('cvv')), isFalse);
   });
 
-  test('first rider claims atomically and a second claim is rejected', () async {
-    final orderId = await placeTestOrder();
+  test(
+    'first rider claims atomically and a second claim is rejected',
+    () async {
+      final orderId = await placeTestOrder();
 
-    await service.claimOrder(
-      orderId: orderId,
-      riderId: 'rider-1',
-      riderName: 'Rider One',
-    );
-
-    var data = await orderData(orderId);
-    expect(data['status'], OrderStatuses.assigned);
-    expect(data['riderId'], 'rider-1');
-    expect(data['riderName'], 'Rider One');
-    expect(data['assignedAt'], isA<Timestamp>());
-
-    await expectLater(
-      service.claimOrder(
+      await service.claimOrder(
         orderId: orderId,
-        riderId: 'rider-2',
-        riderName: 'Rider Two',
-      ),
-      throwsA(isA<OrderFailure>()),
-    );
+        riderId: 'rider-1',
+        riderName: 'Rider One',
+      );
 
-    data = await orderData(orderId);
-    expect(data['status'], OrderStatuses.assigned);
-    expect(data['riderId'], 'rider-1');
-  });
+      var data = await orderData(orderId);
+      expect(data['status'], OrderStatuses.assigned);
+      expect(data['riderId'], 'rider-1');
+      expect(data['riderName'], 'Rider One');
+      expect(data['assignedAt'], isA<Timestamp>());
 
-  test('returned order logs the attempt and blocks that rider only', () async {
+      await expectLater(
+        service.claimOrder(
+          orderId: orderId,
+          riderId: 'rider-2',
+          riderName: 'Rider Two',
+        ),
+        throwsA(isA<OrderFailure>()),
+      );
+
+      data = await orderData(orderId);
+      expect(data['status'], OrderStatuses.assigned);
+      expect(data['riderId'], 'rider-1');
+    },
+  );
+
+  test('returned order logs the attempt and can be accepted again', () async {
     final orderId = await placeTestOrder();
 
     await service.claimOrder(
@@ -149,7 +152,7 @@ void main() {
     expect(data['riderId'], isNull);
     expect(data['riderName'], isNull);
     expect(data['assignedAt'], isNull);
-    expect(data['blockedRiderIds'], contains('rider-1'));
+    expect(data['blockedRiderIds'], isEmpty);
 
     final attempts = data['deliveryAttempts'] as List<dynamic>;
     expect(attempts, hasLength(1));
@@ -159,23 +162,42 @@ void main() {
     expect(attempt['reason'], 'Customer unavailable');
     expect(attempt['at'], isA<Timestamp>());
 
-    await expectLater(
-      service.claimOrder(
-        orderId: orderId,
-        riderId: 'rider-1',
-        riderName: 'Rider One',
-      ),
-      throwsA(isA<OrderFailure>()),
+    await service.claimOrder(
+      orderId: orderId,
+      riderId: 'rider-1',
+      riderName: 'Rider One',
     );
+    data = await orderData(orderId);
+    expect(data['status'], OrderStatuses.assigned);
+    expect(data['riderId'], 'rider-1');
+    expect(data['riderName'], 'Rider One');
+  });
 
+  test('another rider can also accept a returned order', () async {
+    final orderId = await placeTestOrder();
+
+    await service.claimOrder(
+      orderId: orderId,
+      riderId: 'rider-1',
+      riderName: 'Rider One',
+    );
+    await service.returnOrder(
+      orderId: orderId,
+      riderId: 'rider-1',
+      riderName: 'Rider One',
+      reason: 'Vehicle issue',
+    );
     await service.claimOrder(
       orderId: orderId,
       riderId: 'rider-2',
       riderName: 'Rider Two',
     );
-    data = await orderData(orderId);
+
+    final data = await orderData(orderId);
     expect(data['status'], OrderStatuses.assigned);
     expect(data['riderId'], 'rider-2');
+    expect(data['riderName'], 'Rider Two');
+    expect(data['deliveryAttempts'], hasLength(1));
   });
 
   test('assigned rider can mark delivered but not return afterwards', () async {

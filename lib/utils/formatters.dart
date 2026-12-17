@@ -18,3 +18,26 @@ String formatQuantity(double value) {
 }
 
 String formatDistance(double value) => '${formatQuantity(value)} km';
+
+/// Friendly date and time, e.g. "17 Dec, 4:05 PM".
+String formatDateTime(DateTime value) {
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  final local = value.toLocal();
+  final hour = local.hour % 12 == 0 ? 12 : local.hour % 12;
+  final minute = local.minute.toString().padLeft(2, '0');
+  final period = local.hour >= 12 ? 'PM' : 'AM';
+  return '${local.day} ${months[local.month - 1]}, $hour:$minute $period';
+}

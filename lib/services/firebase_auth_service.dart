@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 
 import '../models/user_profile.dart';
 import 'auth_service.dart';
@@ -119,21 +120,18 @@ class FirebaseAuthService implements AuthService {
         'phone': phone.trim(),
         'createdAt': FieldValue.serverTimestamp(),
       });
-      batch.set(
-        _firestore.collection('riderRequests').doc(createdUser.uid),
-        {
-          'name': name.trim(),
-          'email': email.trim(),
-          'phone': phone.trim(),
-          'cnic': cnic.trim(),
-          'licenseNumber': licenseNumber.trim(),
-          'vehicleNumber': vehicleNumber.trim(),
-          'status': 'pending',
-          'active': true,
-          'createdAt': FieldValue.serverTimestamp(),
-          'updatedAt': FieldValue.serverTimestamp(),
-        },
-      );
+      batch.set(_firestore.collection('riderRequests').doc(createdUser.uid), {
+        'name': name.trim(),
+        'email': email.trim(),
+        'phone': phone.trim(),
+        'cnic': cnic.trim(),
+        'licenseNumber': licenseNumber.trim(),
+        'vehicleNumber': vehicleNumber.trim(),
+        'status': 'pending',
+        'active': true,
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
       await batch.commit();
 
       return AuthUser(uid: createdUser.uid, email: createdUser.email);
@@ -157,7 +155,7 @@ class FirebaseAuthService implements AuthService {
       throw const AuthFailure(
         'profile-write-failed',
         'Your rider account could not be created because the application '
-        'could not be saved. Please try again.',
+            'could not be saved. Please try again.',
       );
     }
   }
@@ -246,10 +244,7 @@ class FirebaseAuthService implements AuthService {
   }
 
   @override
-  Future<void> updatePhone({
-    required String uid,
-    required String phone,
-  }) async {
+  Future<void> updatePhone({required String uid, required String phone}) async {
     try {
       await _firestore.collection('users').doc(uid).set({
         'phone': phone.trim(),
@@ -260,6 +255,40 @@ class FirebaseAuthService implements AuthService {
         'profile-update-failed',
         'Could not save your phone number. Check your connection and retry.',
       );
+    }
+  }
+
+  @override
+  Future<void> updateAddress({
+    required String uid,
+    required String address,
+  }) async {
+    try {
+      await _firestore.collection('users').doc(uid).set({
+        'address': address.trim(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } on FirebaseException {
+      throw const AuthFailure(
+        'profile-update-failed',
+        'Could not save your address. Check your connection and retry.',
+      );
+    }
+  }
+
+  @override
+  Future<void> setKeepSignedIn(bool keep) async {
+    if (!kIsWeb) {
+      return;
+    }
+    try {
+      await _auth.setPersistence(
+        keep ? Persistence.LOCAL : Persistence.SESSION,
+      );
+    } on FirebaseAuthException {
+      // Persistence is best-effort and must never block sign-in.
+    } catch (_) {
+      // Some platforms do not support changing persistence.
     }
   }
 

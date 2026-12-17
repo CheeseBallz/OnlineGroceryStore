@@ -4,6 +4,9 @@ import 'package:provider/provider.dart';
 import '../../models/order.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/order_service.dart';
+import '../../theme/app_colors.dart';
+import '../../widgets/gradient_app_bar.dart';
+import '../../widgets/gradient_button.dart';
 import '../../widgets/order_details.dart';
 
 class RiderOrderDetailScreen extends StatefulWidget {
@@ -93,7 +96,7 @@ class _RiderOrderDetailScreenState extends State<RiderOrderDetailScreen> {
         reason: reason,
       ),
       successMessage:
-          'Order returned to the pending pool. Another rider can accept it.',
+          'Order returned to the available list. It can be accepted again.',
     );
   }
 
@@ -135,6 +138,7 @@ class _RiderOrderDetailScreenState extends State<RiderOrderDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final order = widget.order;
+    final textTheme = Theme.of(context).textTheme;
     final isAssigned =
         order.status == OrderStatuses.assigned && order.riderId != null;
     final terminal =
@@ -143,50 +147,57 @@ class _RiderOrderDetailScreenState extends State<RiderOrderDetailScreen> {
 
     Widget? actions;
     if (widget.canClaim && order.canBeClaimed) {
-      actions = FilledButton.icon(
+      actions = GradientButton(
+        label: 'Accept order',
+        icon: Icons.check_circle_outline_rounded,
+        isLoading: _busy,
         onPressed: _busy ? null : _claim,
-        icon: _busy
-            ? const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : const Icon(Icons.check_circle_outline),
-        label: const Text('Accept order'),
       );
     } else if (isAssigned) {
       actions = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          FilledButton.icon(
+          GradientButton(
+            label: 'Mark delivered',
+            icon: Icons.done_all_rounded,
+            isLoading: _busy,
             onPressed: _busy ? null : _deliver,
-            icon: _busy
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.done_all),
-            label: const Text('Mark delivered'),
           ),
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: _busy ? null : _unableToDeliver,
-            icon: const Icon(Icons.report_outlined),
-            label: const Text('Unable to deliver'),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 52,
+            child: OutlinedButton.icon(
+              onPressed: _busy ? null : _unableToDeliver,
+              icon: const Icon(Icons.report_outlined),
+              label: const Text('Unable to deliver'),
+            ),
           ),
         ],
       );
     } else if (terminal) {
-      actions = const Text(
-        'This delivery is closed.',
-        textAlign: TextAlign.center,
+      actions = Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: AppColors.mintLight,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Text(
+          'This delivery is closed.',
+          textAlign: TextAlign.center,
+          style: textTheme.bodySmall?.copyWith(
+            fontSize: 12.5,
+            color: AppColors.textSecondary,
+          ),
+        ),
       );
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Order details')),
+      backgroundColor: AppColors.background,
+      appBar: const GradientAppBar(title: 'Order details'),
       body: SafeArea(
+        top: false,
         child: OrderDetailsView(
           order: order,
           showInternal: true,
@@ -234,8 +245,8 @@ class _ReturnReasonDialogState extends State<_ReturnReasonDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'The order returns to the pending pool and this attempt is '
-            'logged. You cannot accept it again.',
+            'The order returns to the available list and this attempt is '
+            'logged. You can accept it again if you are assigned later.',
           ),
           const SizedBox(height: 12),
           TextField(
@@ -247,7 +258,6 @@ class _ReturnReasonDialogState extends State<_ReturnReasonDialog> {
               labelText: 'Reason',
               hintText: 'Customer unavailable, wrong address...',
               errorText: _error,
-              border: const OutlineInputBorder(),
             ),
           ),
         ],
@@ -258,6 +268,7 @@ class _ReturnReasonDialogState extends State<_ReturnReasonDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.error),
           onPressed: _submit,
           child: const Text('Return order'),
         ),

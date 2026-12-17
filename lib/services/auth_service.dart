@@ -64,6 +64,19 @@ abstract class AuthService {
 
   /// Saves the customer phone number required before checkout.
   Future<void> updatePhone({required String uid, required String phone}) {
-    throw UnimplementedError('Phone updates are not supported by this service.');
+    throw UnimplementedError(
+      'Phone updates are not supported by this service.',
+    );
   }
+
+  /// Saves the customer delivery address shown on the home header.
+  Future<void> updateAddress({required String uid, required String address}) {
+    throw UnimplementedError(
+      'Address updates are not supported by this service.',
+    );
+  }
+
+  /// Best-effort session persistence hint. Web honours it (local vs session);
+  /// native platforms keep Firebase sessions until sign-out.
+  Future<void> setKeepSignedIn(bool keep) async {}
 }

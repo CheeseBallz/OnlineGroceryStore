@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/auth_provider.dart';
-import 'account_menu.dart';
 import 'admin/admin_home.dart';
+import 'customer/customer_shell.dart';
 import 'login.dart';
 import 'rider/rider_home.dart';
 import 'rider_status.dart';
@@ -17,9 +17,7 @@ class AuthGate extends StatelessWidget {
     final auth = context.watch<AuthProvider>();
 
     if (auth.status == AuthStatus.loading) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
     if (auth.status == AuthStatus.unauthenticated) {
@@ -28,9 +26,7 @@ class AuthGate extends StatelessWidget {
 
     final access = auth.access;
     if (access == null) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
     if (access.isDisabled) {
@@ -48,6 +44,6 @@ class AuthGate extends StatelessWidget {
     if (access.isRejectedRider) {
       return const RiderStatusScreen(status: RiderGateStatus.rejected);
     }
-    return const AccountMenuScreen();
+    return const CustomerShell();
   }
 }

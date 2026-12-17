@@ -1,19 +1,15 @@
 import 'package:flutter/material.dart';
 
 import 'models/order.dart';
-import 'screens/cart.dart';
+import 'models/product.dart';
 import 'screens/change_password.dart';
 import 'screens/checkout.dart';
-import 'screens/menu_add.dart';
-import 'screens/my_orders.dart';
+import 'screens/customer/customer_shell.dart';
 import 'screens/order_success.dart';
-import 'screens/profile.dart';
+import 'screens/product_detail.dart';
 import 'screens/recover_password.dart';
 import 'screens/rider_signup.dart';
-import 'screens/search_add.dart';
 import 'screens/signup.dart';
-import 'screens/store_menu.dart';
-import 'screens/support.dart';
 
 /// Named routes for every pushed screen. AuthGate is the home route.
 class AppRoutes {
@@ -32,6 +28,7 @@ class AppRoutes {
   static const String orderSuccess = '/order-success';
   static const String support = '/support';
   static const String myOrders = '/my-orders';
+  static const String productDetail = '/product';
 
   static Route<dynamic> onGenerateRoute(RouteSettings settings) {
     switch (settings.name) {
@@ -50,34 +47,46 @@ class AppRoutes {
           builder: (_) => const RecoverPasswordScreen(),
           settings: settings,
         );
-      case profile:
-        return MaterialPageRoute<dynamic>(
-          builder: (_) => const ProfileScreen(),
-          settings: settings,
-        );
       case changePassword:
         return MaterialPageRoute<dynamic>(
           builder: (_) => const ChangePasswordScreen(),
           settings: settings,
         );
+      case profile:
+        return MaterialPageRoute<dynamic>(
+          builder: (_) => const CustomerShell(initialIndex: 4),
+          settings: settings,
+        );
       case storeMenu:
-        return MaterialPageRoute<dynamic>(
-          builder: (_) => const StoreMenuScreen(),
-          settings: settings,
-        );
       case searchAdd:
-        return MaterialPageRoute<dynamic>(
-          builder: (_) => const SearchAddScreen(),
-          settings: settings,
-        );
       case menuAdd:
         return MaterialPageRoute<dynamic>(
-          builder: (_) => const MenuAddScreen(),
+          builder: (_) =>
+              const CustomerShell(initialIndex: CustomerShell.shopPage),
+          settings: settings,
+        );
+      case myOrders:
+        return MaterialPageRoute<dynamic>(
+          builder: (_) =>
+              const CustomerShell(initialIndex: CustomerShell.ordersTab),
           settings: settings,
         );
       case cart:
         return MaterialPageRoute<dynamic>(
-          builder: (_) => const CartScreen(),
+          builder: (_) => const CustomerShell(initialIndex: 2),
+          settings: settings,
+        );
+      case support:
+        return MaterialPageRoute<dynamic>(
+          builder: (_) => const CustomerShell(initialIndex: 3),
+          settings: settings,
+        );
+      case productDetail:
+        final arguments = settings.arguments;
+        return MaterialPageRoute<dynamic>(
+          builder: (_) => arguments is Product
+              ? ProductDetailScreen(product: arguments)
+              : const CustomerShell(initialIndex: CustomerShell.shopPage),
           settings: settings,
         );
       case checkout:
@@ -90,16 +99,6 @@ class AppRoutes {
         return MaterialPageRoute<dynamic>(
           builder: (_) =>
               OrderSuccessScreen(order: arguments is Order ? arguments : null),
-          settings: settings,
-        );
-      case support:
-        return MaterialPageRoute<dynamic>(
-          builder: (_) => const SupportScreen(),
-          settings: settings,
-        );
-      case myOrders:
-        return MaterialPageRoute<dynamic>(
-          builder: (_) => const MyOrdersScreen(),
           settings: settings,
         );
       default:

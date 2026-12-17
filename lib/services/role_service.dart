@@ -103,39 +103,45 @@ class FirestoreRoleService implements RoleService {
       controller.add(_buildAccess(roleSnapshot, requestSnapshot));
     }
 
-    final roleSub = _roles.doc(uid).snapshots().listen(
-      (snapshot) {
-        roleSnapshot = snapshot;
-        roleReady = true;
-        emitIfReady();
-      },
-      onError: (Object error) {
-        if (!controller.isClosed) {
-          controller.addError(
-            const RoleFailure(
-              'Could not load your account permissions. Check your connection.',
-            ),
-          );
-        }
-      },
-    );
+    final roleSub = _roles
+        .doc(uid)
+        .snapshots()
+        .listen(
+          (snapshot) {
+            roleSnapshot = snapshot;
+            roleReady = true;
+            emitIfReady();
+          },
+          onError: (Object error) {
+            if (!controller.isClosed) {
+              controller.addError(
+                const RoleFailure(
+                  'Could not load your account permissions. Check your connection.',
+                ),
+              );
+            }
+          },
+        );
 
-    final requestSub = _requests.doc(uid).snapshots().listen(
-      (snapshot) {
-        requestSnapshot = snapshot;
-        requestReady = true;
-        emitIfReady();
-      },
-      onError: (Object error) {
-        if (!controller.isClosed) {
-          controller.addError(
-            const RoleFailure(
-              'Could not load your rider application. Check your connection.',
-            ),
-          );
-        }
-      },
-    );
+    final requestSub = _requests
+        .doc(uid)
+        .snapshots()
+        .listen(
+          (snapshot) {
+            requestSnapshot = snapshot;
+            requestReady = true;
+            emitIfReady();
+          },
+          onError: (Object error) {
+            if (!controller.isClosed) {
+              controller.addError(
+                const RoleFailure(
+                  'Could not load your rider application. Check your connection.',
+                ),
+              );
+            }
+          },
+        );
 
     controller.onCancel = () {
       roleSub.cancel();
@@ -215,18 +221,17 @@ class FirestoreRoleService implements RoleService {
 
   @override
   Stream<List<RiderApplication>> watchApprovedRiders() {
-    return _requests
-        .where('status', isEqualTo: 'approved')
-        .snapshots()
-        .map((snapshot) {
-          final riders = snapshot.docs
-              .map((doc) => RiderApplication.fromMap(doc.id, doc.data()))
-              .toList();
-          riders.sort(
-            (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
-          );
-          return riders;
-        });
+    return _requests.where('status', isEqualTo: 'approved').snapshots().map((
+      snapshot,
+    ) {
+      final riders = snapshot.docs
+          .map((doc) => RiderApplication.fromMap(doc.id, doc.data()))
+          .toList();
+      riders.sort(
+        (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+      );
+      return riders;
+    });
   }
 
   @override
@@ -282,7 +287,9 @@ class FirestoreRoleService implements RoleService {
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
     } on FirebaseException catch (error) {
-      throw RoleFailure(_message(error, 'Could not re-submit your application.'));
+      throw RoleFailure(
+        _message(error, 'Could not re-submit your application.'),
+      );
     }
   }
 

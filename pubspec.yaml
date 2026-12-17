@@ -1,5 +1,5 @@
 name: onlinegrocerystore
-description: "Online Grocery Store - Flutter port of the CS-281 C++ console app (Account, Cart, Billing/Support, Shipment)."
+description: "Grocery Store - Flutter grocery ordering app (Account, Cart, Billing/Support, Shipment)."
 publish_to: 'none'
 
 version: 1.0.0+1
@@ -21,6 +21,10 @@ dependencies:
   flutter_map: ^8.4.0
   latlong2: ^0.10.1
   http: ^1.7.0
+  google_fonts: ^9.0.0
+  firebase_messaging: ^17.2.0
+  flutter_local_notifications: 19.5.0
+  geolocator: ^14.2.0
 
 dev_dependencies:
   flutter_test:
@@ -33,3 +37,7 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/google_fonts/
+    - assets/images/
+    - assets/products/

@@ -1,9 +1,11 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'app_routes.dart';
+import 'config/app_config.dart';
 import 'firebase_options.dart';
 import 'providers/auth_provider.dart';
 import 'providers/cart_provider.dart';
@@ -14,24 +16,43 @@ import 'services/auth_service.dart';
 import 'services/catalog_service.dart';
 import 'services/complaint_service.dart';
 import 'services/firebase_auth_service.dart';
+import 'services/location_service.dart';
+import 'services/notification_service.dart';
 import 'services/order_service.dart';
 import 'services/pricing_service.dart';
 import 'services/role_service.dart';
 import 'services/route_service.dart';
+import 'theme/app_theme.dart';
+
+/// Handles data-only or notification messages while the app is terminated or
+/// in the background. System notification payloads are displayed by FCM; the
+/// handler simply keeps Firebase initialized for the background isolate.
+@pragma('vm:entry-point')
+Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
-  runApp(const OnlineGroceryStoreApp());
+  FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+  final notificationService = NotificationService();
+  await notificationService.initialize();
+  runApp(OnlineGroceryStoreApp(notificationService: notificationService));
 }
 
 class OnlineGroceryStoreApp extends StatelessWidget {
-  const OnlineGroceryStoreApp({super.key});
+  const OnlineGroceryStoreApp({super.key, this.notificationService});
+
+  final NotificationService? notificationService;
 
   @override
   Widget build(BuildContext context) {
+    final notifications = notificationService;
     return MultiProvider(
       providers: [
+        if (notifications != null)
+          Provider<NotificationService>.value(value: notifications),
         Provider<AuthService>(create: (_) => FirebaseAuthService()),
         Provider<RoleService>(
           create: (_) => FirestoreRoleService(FirebaseFirestore.instance),
@@ -45,12 +66,19 @@ class OnlineGroceryStoreApp extends StatelessWidget {
         Provider<ComplaintService>(
           create: (_) => FirestoreComplaintService(FirebaseFirestore.instance),
         ),
-        Provider<RouteService>(create: (_) => OrsRouteService()),
+        Provider<RouteService>(
+          create: (_) =>
+              AppConfig.hasOrsApiKey ? OrsRouteService() : OsmRouteService(),
+        ),
+        Provider<LocationService>(
+          create: (_) => const GeolocatorLocationService(),
+        ),
         Provider<PricingService>(create: (_) => PricingService()),
         ChangeNotifierProvider<AuthProvider>(
           create: (context) => AuthProvider(
             context.read<AuthService>(),
             roleService: context.read<RoleService>(),
+            onBeforeLogout: notifications?.unregisterCurrentDevice,
           ),
         ),
         ChangeNotifierProxyProvider<AuthProvider, CatalogProvider>(
@@ -101,9 +129,10 @@ class OnlineGroceryStoreApp extends StatelessWidget {
         ),
       ],
       child: MaterialApp(
-        title: 'Online Grocery Store',
+        title: 'Grocery Store',
         debugShowCheckedModeBanner: false,
-        theme: ThemeData(useMaterial3: true),
+        theme: AppTheme.light(),
+        themeMode: ThemeMode.light,
         home: const AuthGate(),
         onGenerateRoute: AppRoutes.onGenerateRoute,
       ),

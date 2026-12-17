@@ -102,9 +102,7 @@ class FirestoreOrderService implements OrderService {
 
   @override
   Stream<List<Order>> watchAvailableOrders() {
-    return _watch(
-      _orders.where('status', isEqualTo: OrderStatuses.pending),
-    );
+    return _watch(_orders.where('status', isEqualTo: OrderStatuses.pending));
   }
 
   @override
@@ -117,9 +115,7 @@ class FirestoreOrderService implements OrderService {
     return _watch(_orders);
   }
 
-  Stream<List<Order>> _watch(
-    Query<Map<String, dynamic>> query,
-  ) {
+  Stream<List<Order>> _watch(Query<Map<String, dynamic>> query) {
     return query.snapshots().map((snapshot) {
       final orders = snapshot.docs
           .map((doc) => Order.fromMap(doc.id, doc.data()))
@@ -161,11 +157,6 @@ class FirestoreOrderService implements OrderService {
             'Another rider has already accepted this order.',
           );
         }
-        if (order.isBlockedFor(riderId)) {
-          throw const OrderFailure(
-            'You returned this order earlier and cannot accept it again.',
-          );
-        }
         transaction.update(ref, {
           'status': OrderStatuses.assigned,
           'riderId': riderId,
@@ -202,9 +193,7 @@ class FirestoreOrderService implements OrderService {
         final order = Order.fromMap(snapshot.id, snapshot.data()!);
         if (order.status != OrderStatuses.assigned ||
             order.riderId != riderId) {
-          throw const OrderFailure(
-            'This order is no longer assigned to you.',
-          );
+          throw const OrderFailure('This order is no longer assigned to you.');
         }
         final attempt = DeliveryAttempt(
           riderId: riderId,
@@ -218,7 +207,6 @@ class FirestoreOrderService implements OrderService {
           'riderName': null,
           'assignedAt': null,
           'deliveryAttempts': FieldValue.arrayUnion([attempt.toMap()]),
-          'blockedRiderIds': FieldValue.arrayUnion([riderId]),
           'updatedAt': FieldValue.serverTimestamp(),
         });
       });
@@ -248,9 +236,7 @@ class FirestoreOrderService implements OrderService {
         final order = Order.fromMap(snapshot.id, snapshot.data()!);
         if (order.status != OrderStatuses.assigned ||
             order.riderId != riderId) {
-          throw const OrderFailure(
-            'This order is no longer assigned to you.',
-          );
+          throw const OrderFailure('This order is no longer assigned to you.');
         }
         transaction.update(ref, {
           'status': OrderStatuses.delivered,

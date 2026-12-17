@@ -156,7 +156,8 @@ class Order {
   final String? riderName;
   final List<DeliveryAttempt> deliveryAttempts;
 
-  /// Riders who returned this order and may not claim it again.
+  /// Legacy field kept readable for old order documents. Returned orders are
+  /// available to every rider, so this list no longer blocks claims.
   final List<String> blockedRiderIds;
 
   final DateTime? assignedAt;
@@ -166,11 +167,6 @@ class Order {
 
   bool get canBeClaimed =>
       status == OrderStatuses.pending && (riderId == null || riderId!.isEmpty);
-
-  bool isBlockedFor(String riderId) {
-    return blockedRiderIds.contains(riderId) ||
-        deliveryAttempts.any((attempt) => attempt.riderId == riderId);
-  }
 
   Order copyWith({
     String? id,

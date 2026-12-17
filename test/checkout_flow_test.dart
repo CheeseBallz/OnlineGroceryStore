@@ -196,10 +196,7 @@ class _FakeAuthService extends AuthService {
   }
 
   @override
-  Future<void> updatePhone({
-    required String uid,
-    required String phone,
-  }) async {
+  Future<void> updatePhone({required String uid, required String phone}) async {
     this.phone = phone;
   }
 

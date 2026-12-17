@@ -4,20 +4,24 @@
 
 > “Online Grocery Store is a three-role Android Flutter app built from the CS-281
 > C++ console project. Customers sign up normally, browse a live Firestore catalog,
-> choose a delivery pin on an OpenStreetMap map, and checkout with COD or simulated
-> card. Admins are predefined in the Firebase Console and manage products, rider
-> applications, approved riders, all orders and complaints. Riders self-sign up from
-> the login screen, wait for admin approval, atomically claim pending orders, deliver
-> them, or return them with a reason that blocks that rider from reaccepting.
+> pick a delivery location with map search/current GPS or a pin, and checkout with COD
+> or simulated card. Admins are predefined in the Firebase Console and manage products,
+> rider applications, approved riders, all orders and numbered complaints. Riders
+> self-sign up from the login screen, wait for admin approval, atomically claim pending
+> orders, deliver them, or return them with a reason; returned orders are available
+> again to every rider, including the returner.
 >
-> State uses Provider and `ChangeNotifier`. Firebase Authentication handles
+> State uses Provider and `ChangeNotifier`; the customer shell has a floating
+> glassmorphic bottom nav with a squash/stretch knob. Firebase Authentication handles
 > email/password login and Cloud Firestore stores profiles, roles, rider requests,
-> products, orders and complaints. One pure-Dart `PricingService` computes the bill:
-> ORS road-distance tier (Rs. 100/200/300) plus hidden weight surcharge
-> (Rs. 0/50/100) plus hidden distinct-line surcharge (Rs. 0/25/50). Customers see only
-> the final delivery fee. Firestore rules enforce roles, ownership and rider
-> claim/return/deliver transitions without Cloud Functions or a paid plan. The code
-> is analyzer-clean and has 66 passing tests using fakes.”
+> products, orders, complaints and FCM device tokens. One pure-Dart `PricingService`
+> computes the bill: ORS road-distance tier (Rs. 100/200/300) plus hidden weight
+> surcharge (Rs. 0/50/100) plus hidden distinct-line surcharge (Rs. 0/25/50).
+> Customers see only the final delivery fee. Firestore rules enforce roles, ownership
+> and rider claim/return/deliver transitions. A Cloud Function sends an FCM push when
+> a rider accepts an order; it requires Blaze billing to deploy (rules are deployed,
+> function code is ready). The code is analyzer-clean and has 85 passing tests using
+> fakes.”
 
 ## Three-minute demo path
 
@@ -26,19 +30,22 @@
 1. **Sign up** → show `users/{uid}` in Firestore (no `roles` document created).
 2. **Wrong password twice** → attempts left; third failure → 30 s cooldown.
 3. **Forgot password** → generic “if an account exists” message.
-4. **Profile** → add phone; note it can be added later but is required before checkout.
+4. **Profile** → add phone (exactly 11 digits, digits only); note it can be added later
+   but is required before checkout. Check the Notifications card (On / Turn on / Settings).
 5. **Search “  APP ”** → finds `apple` case-insensitively; gibberish → “Item not found”.
 6. **Add apple twice** → “Already in cart … Add more?” → one merged line. Remove one line
    with confirmation.
-7. **Checkout** → phone + delivery map pin → ORS confirms address and road distance →
-   edit address if needed → billing same-as-delivery checked/unchecked → bill (final
-   delivery fee only) → choose COD or Card (no default) → place order.
+7. **Checkout** → 11-digit phone + map picker (tap pin, **Use current location**, or
+   search a place by name) → **Use this location** calls ORS/Nominatim for address and
+   road distance → edit address if needed → billing same-as-delivery checked/unchecked →
+   bill (final delivery fee only) → choose COD or Card (no default) → place order.
 8. **Success** → `TRK####`, Pending, cart empty, Back does not return to checkout; show
    the `orders/{id}` document in Firestore (no card/PIN/CVV fields).
 9. **My Orders** → live list and live detail; status updates as rider/admin acts; rider
-   name visible, rider phone absent.
-10. **Support** → submit complaint (show `complaints` document), open FAQ, tap rating
-    (thank-you only, nothing stored).
+   name visible, rider phone absent. When a rider accepts and the Cloud Function is
+   deployed, the customer receives the FCM “Rider accepted your order” notification.
+10. **Support** → submit complaint (show `complaints` document), open FAQ. The old
+    “Rate your experience” rating section is removed.
 
 ### Admin
 
@@ -262,16 +269,19 @@ late 2026). `OrsRouteService` parses GeoJSON
 
 ### What happens when routing fails?
 
-`MapPickerScreen` calls `resolveDestination` when the user confirms the pin. Any
-timeout, network error, non-200 status, missing key or malformed response throws
-`RouteFailure`, shows a friendly message with **Retry**, and does not return a location.
-Checkout stays blocked and no fee is guessed. A missing `ORS_API_KEY` shows a
-configuration error.
+`MapPickerScreen` calls `resolveDestination` when the user confirms the pin. When
+`ORS_API_KEY` is present, `OrsRouteService` handles routing. Without a key,
+`OsmRouteService` automatically uses the keyless OpenStreetMap fallback: OSRM
+demo for road distance and Nominatim for reverse geocoding (falling back to a
+coordinate label if the address lookup fails). Any timeout, network error,
+non-200 status or malformed response throws `RouteFailure`, shows a friendly
+message with **Retry**, and does not return a location. Checkout stays blocked
+and no fee is guessed.
 
 ### Where is the ORS key stored?
 
-Not in source or Git. It is read from `String.fromEnvironment('ORS_API_KEY')` via
-`AppConfig` and passed at run time:
+Optional; when supplied it is not in source or Git. It is read from
+`String.fromEnvironment('ORS_API_KEY')` via `AppConfig` and passed at run time:
 
 ```powershell
 flutter run -d <device-id> --dart-define=ORS_API_KEY=<key>

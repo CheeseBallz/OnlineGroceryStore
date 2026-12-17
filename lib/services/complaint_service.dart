@@ -110,9 +110,7 @@ class FirestoreComplaintService implements ComplaintService {
       }, SetOptions(merge: true));
     } on FirebaseException catch (error) {
       if (error.code == 'permission-denied') {
-        throw const ComplaintFailure(
-          'Only an admin can resolve complaints.',
-        );
+        throw const ComplaintFailure('Only an admin can resolve complaints.');
       }
       throw const ComplaintFailure(
         'Could not mark this complaint resolved. Please retry.',

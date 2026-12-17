@@ -1,0 +1,607 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
+
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:provider/provider.dart';
+
+import '../../app_routes.dart';
+import '../../models/user_profile.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/cart_provider.dart';
+import '../../services/notification_service.dart';
+import '../../theme/app_colors.dart';
+import '../../theme/layout_metrics.dart';
+import '../../widgets/bump_badge.dart';
+import 'cart_tab.dart';
+import 'home_tab.dart';
+import 'orders_tab.dart';
+import 'profile_tab.dart';
+import 'shop_tab.dart';
+import 'support_tab.dart';
+
+/// Root customer experience with the five-tab bottom navigation:
+/// Home · Orders · Cart · Support · Profile.
+///
+/// The dedicated Shop page is an overlay page inside the shell (index
+/// [shopPage]) so it still shows the bottom navigation and can be reached
+/// from Home, the Orders/Cart empty states and the legacy `/store` routes.
+class CustomerShell extends StatefulWidget {
+  const CustomerShell({super.key, this.initialIndex = 0});
+
+  final int initialIndex;
+
+  static const int homeTab = 0;
+  static const int ordersTab = 1;
+  static const int cartTab = 2;
+  static const int supportTab = 3;
+  static const int profileTab = 4;
+  static const int shopPage = 5;
+
+  static final ValueNotifier<int> _tabRequestCounter = ValueNotifier<int>(0);
+  static int _requestedTab = 0;
+
+  /// Asks any mounted [CustomerShell] to switch to [index]. Used by screens
+  /// such as order success that return to the root shell.
+  static void requestTab(int index) {
+    _requestedTab = index.clamp(homeTab, shopPage);
+    _tabRequestCounter.value++;
+  }
+
+  @override
+  State<CustomerShell> createState() => _CustomerShellState();
+}
+
+class _CustomerShellState extends State<CustomerShell>
+    with WidgetsBindingObserver {
+  late int _index;
+  final TextEditingController _shopSearchController = TextEditingController();
+  final FocusNode _shopSearchFocus = FocusNode();
+  String _shopCategory = 'All';
+
+  UserProfile? _profile;
+  bool _profileLoading = true;
+  String? _profileError;
+  int _profileRequestId = 0;
+  int _lastTabRequest = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _index = widget.initialIndex.clamp(
+      CustomerShell.homeTab,
+      CustomerShell.shopPage,
+    );
+    _lastTabRequest = CustomerShell._tabRequestCounter.value;
+    CustomerShell._tabRequestCounter.addListener(_handleTabRequest);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _loadProfile();
+        _syncNotifications();
+      }
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _syncNotifications(askIfNeeded: false);
+    }
+  }
+
+  NotificationService? _notificationService() {
+    try {
+      return context.read<NotificationService>();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _syncNotifications({bool askIfNeeded = true}) async {
+    final service = _notificationService();
+    final uid = context.read<AuthProvider>().user?.uid;
+    if (service == null || uid == null) {
+      return;
+    }
+    await service.enableForCustomer(uid, askIfNeeded: askIfNeeded);
+  }
+
+  Future<void> _refreshNotificationPermission() async {
+    final service = _notificationService();
+    if (service == null) {
+      return;
+    }
+    await service.refreshPermissionState();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    CustomerShell._tabRequestCounter.removeListener(_handleTabRequest);
+    _shopSearchController.dispose();
+    _shopSearchFocus.dispose();
+    super.dispose();
+  }
+
+  void _handleTabRequest() {
+    final seq = CustomerShell._tabRequestCounter.value;
+    if (!mounted || seq == _lastTabRequest) {
+      return;
+    }
+    _lastTabRequest = seq;
+    _selectTab(CustomerShell._requestedTab);
+  }
+
+  Future<void> _loadProfile({bool showLoading = true}) async {
+    final auth = context.read<AuthProvider>();
+    final requestId = ++_profileRequestId;
+    if (showLoading && mounted) {
+      setState(() {
+        _profileLoading = true;
+        _profileError = null;
+      });
+    }
+    try {
+      final profile = await auth.fetchProfile();
+      if (!mounted || requestId != _profileRequestId) {
+        return;
+      }
+      setState(() {
+        _profile = profile;
+        _profileLoading = false;
+        _profileError = null;
+      });
+    } catch (_) {
+      if (!mounted || requestId != _profileRequestId) {
+        return;
+      }
+      setState(() {
+        _profileLoading = false;
+        _profileError = 'Could not load your profile details.';
+      });
+    }
+  }
+
+  void _selectTab(int index) {
+    if (index == _index) {
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    if (index == CustomerShell.profileTab) {
+      unawaited(_refreshNotificationPermission());
+    }
+    setState(() => _index = index);
+  }
+
+  void _openShop({String? category, bool focusSearch = false}) {
+    setState(() {
+      if (category != null) {
+        _shopCategory = category;
+      }
+      _index = CustomerShell.shopPage;
+    });
+    if (focusSearch) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _shopSearchFocus.requestFocus();
+        }
+      });
+    } else {
+      FocusScope.of(context).unfocus();
+    }
+  }
+
+  void _openCheckout() {
+    final cart = context.read<CartProvider>();
+    if (cart.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Your cart is empty. Add items before checking out.'),
+        ),
+      );
+      return;
+    }
+    Navigator.of(context).pushNamed(AppRoutes.checkout);
+  }
+
+  Widget _buildTab(int index) {
+    switch (index) {
+      case CustomerShell.homeTab:
+        return HomeTab(
+          profile: _profile,
+          profileLoading: _profileLoading,
+          onSearchTap: () => _openShop(focusSearch: true),
+          onOpenShop: () => _openShop(),
+          onOpenCategory: (category) => _openShop(category: category),
+          onOpenOrders: () => _selectTab(CustomerShell.ordersTab),
+          onOpenProfile: () => _selectTab(CustomerShell.profileTab),
+        );
+      case CustomerShell.ordersTab:
+        return OrdersTab(onBrowseShop: () => _openShop());
+      case CustomerShell.cartTab:
+        return CartTab(
+          onBrowseShop: () => _openShop(),
+          onCheckout: _openCheckout,
+        );
+      case CustomerShell.supportTab:
+        return const SupportTab();
+      case CustomerShell.profileTab:
+        return ProfileTab(
+          profile: _profile,
+          loading: _profileLoading,
+          error: _profileError,
+          notifications: _notificationService(),
+          onReload: _loadProfile,
+          onProfileUpdated: () => _loadProfile(showLoading: false),
+        );
+      default:
+        return ShopTab(
+          searchController: _shopSearchController,
+          searchFocusNode: _shopSearchFocus,
+          selectedCategory: _shopCategory,
+          onCategoryChanged: (category) {
+            setState(() => _shopCategory = category);
+          },
+          onOpenCart: () => _selectTab(CustomerShell.cartTab),
+          onCheckout: _openCheckout,
+          onBack: () => _selectTab(CustomerShell.homeTab),
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: _index == CustomerShell.homeTab,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _index != CustomerShell.homeTab) {
+          _selectTab(CustomerShell.homeTab);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: AppColors.background,
+        extendBody: true,
+        body: IndexedStack(
+          index: _index,
+          children: [
+            for (var i = 0; i <= CustomerShell.shopPage; i++)
+              HeroMode(
+                enabled: _index == i,
+                child: TickerMode(enabled: _index == i, child: _buildTab(i)),
+              ),
+          ],
+        ),
+        bottomNavigationBar: _CustomerBottomNav(
+          index: _index,
+          onSelect: _selectTab,
+        ),
+      ),
+    );
+  }
+}
+
+class _NavDestination {
+  const _NavDestination({
+    required this.label,
+    required this.icon,
+    required this.activeIcon,
+    this.isCart = false,
+  });
+
+  final String label;
+  final IconData icon;
+  final IconData activeIcon;
+  final bool isCart;
+}
+
+const List<_NavDestination> _destinations = [
+  _NavDestination(
+    label: 'Home',
+    icon: Icons.home_outlined,
+    activeIcon: Icons.home_rounded,
+  ),
+  _NavDestination(
+    label: 'Orders',
+    icon: Icons.receipt_long_outlined,
+    activeIcon: Icons.receipt_long_rounded,
+  ),
+  _NavDestination(
+    label: 'Cart',
+    icon: Icons.shopping_bag_outlined,
+    activeIcon: Icons.shopping_bag_rounded,
+    isCart: true,
+  ),
+  _NavDestination(
+    label: 'Support',
+    icon: Icons.support_agent_outlined,
+    activeIcon: Icons.support_agent_rounded,
+  ),
+  _NavDestination(
+    label: 'Profile',
+    icon: Icons.person_outline_rounded,
+    activeIcon: Icons.person_rounded,
+  ),
+];
+
+class _CustomerBottomNav extends StatefulWidget {
+  const _CustomerBottomNav({required this.index, required this.onSelect});
+
+  final int index;
+  final ValueChanged<int> onSelect;
+
+  @override
+  State<_CustomerBottomNav> createState() => _CustomerBottomNavState();
+}
+
+class _CustomerBottomNavState extends State<_CustomerBottomNav>
+    with SingleTickerProviderStateMixin {
+  static const double _knobWidth = 44;
+  static const double _knobHeight = 34;
+  static const Duration _knobDuration = Duration(milliseconds: 320);
+
+  late final AnimationController _knobController;
+  int _fromIndex = 0;
+  int _toIndex = 0;
+
+  bool _showsKnob(int index) => index >= 0 && index < _destinations.length;
+
+  int _tabIndex(int index) =>
+      _showsKnob(index) ? index : _destinations.length - 1;
+
+  @override
+  void initState() {
+    super.initState();
+    final tab = _tabIndex(widget.index);
+    _fromIndex = tab;
+    _toIndex = tab;
+    _knobController = AnimationController(
+      vsync: this,
+      duration: _knobDuration,
+      value: 1,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _CustomerBottomNav oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.index == widget.index) {
+      return;
+    }
+    final oldShowsKnob = _showsKnob(oldWidget.index);
+    final newShowsKnob = _showsKnob(widget.index);
+    if (!newShowsKnob) {
+      _knobController.stop();
+      return;
+    }
+    final oldTab = _tabIndex(oldWidget.index);
+    final newTab = _tabIndex(widget.index);
+    if (!oldShowsKnob) {
+      _fromIndex = newTab;
+      _toIndex = newTab;
+      _knobController.value = 1;
+      return;
+    }
+    if (oldTab != newTab) {
+      _fromIndex = oldTab;
+      _toIndex = newTab;
+      _knobController.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _knobController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cart = context.watch<CartProvider>();
+    final showKnob = _showsKnob(widget.index);
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 16,
+        right: 16,
+        bottom: MediaQuery.paddingOf(context).bottom + kFloatingNavBottomGap,
+      ),
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(34),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.forestDark.withValues(alpha: 0.2),
+              blurRadius: 24,
+              offset: const Offset(0, 10),
+            ),
+            BoxShadow(
+              color: Colors.white.withValues(alpha: 0.65),
+              blurRadius: 2,
+              offset: const Offset(0, -1),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(34),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+            child: Container(
+              height: kFloatingNavHeight,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Colors.white.withValues(alpha: 0.86),
+                    const Color(0xFFEAF5E2).withValues(alpha: 0.72),
+                    Colors.white.withValues(alpha: 0.78),
+                  ],
+                ),
+                borderRadius: BorderRadius.circular(34),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.85),
+                  width: 1.1,
+                ),
+              ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final tabWidth = constraints.maxWidth / _destinations.length;
+                  return Stack(
+                    fit: StackFit.expand,
+                    clipBehavior: Clip.none,
+                    children: [
+                      if (showKnob)
+                        AnimatedBuilder(
+                          animation: _knobController,
+                          builder: (context, _) {
+                            final raw = _knobController.value;
+                            final eased = Curves.easeOutCubic.transform(raw);
+                            final centerX =
+                                (_fromIndex +
+                                    (_toIndex - _fromIndex) * eased +
+                                    0.5) *
+                                tabWidth;
+                            final deform = math.sin(math.pi * raw);
+                            final scaleX = 1 + 0.24 * deform;
+                            final scaleY = 1 - 0.18 * deform;
+                            return Positioned(
+                              left: centerX - _knobWidth / 2,
+                              top: (kFloatingNavHeight - _knobHeight) / 2 - 7,
+                              width: _knobWidth,
+                              height: _knobHeight,
+                              child: IgnorePointer(
+                                child: Transform(
+                                  alignment: Alignment.center,
+                                  transform: Matrix4.diagonal3Values(
+                                    scaleX,
+                                    scaleY,
+                                    1,
+                                  ),
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      gradient: AppColors.ctaGradient,
+                                      borderRadius: BorderRadius.circular(17),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: AppColors.leaf.withValues(
+                                            alpha: 0.32,
+                                          ),
+                                          blurRadius: 12,
+                                          offset: const Offset(0, 4),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      Row(
+                        children: [
+                          for (var i = 0; i < _destinations.length; i++)
+                            Expanded(
+                              child: _NavItem(
+                                destination: _destinations[i],
+                                selected: widget.index == i,
+                                cartCount: cart.itemCount,
+                                onTap: () => widget.onSelect(i),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NavItem extends StatelessWidget {
+  const _NavItem({
+    required this.destination,
+    required this.selected,
+    required this.cartCount,
+    required this.onTap,
+  });
+
+  final _NavDestination destination;
+  final bool selected;
+  final int cartCount;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final iconColor = selected ? Colors.white : AppColors.textSecondary;
+    Widget icon = Icon(
+      selected ? destination.activeIcon : destination.icon,
+      size: 21,
+      color: iconColor,
+    );
+
+    if (destination.isCart) {
+      icon = Stack(
+        clipBehavior: Clip.none,
+        children: [
+          icon,
+          if (cartCount > 0)
+            Positioned(
+              top: -7,
+              right: -12,
+              child: BumpBadge(
+                count: cartCount,
+                backgroundColor: AppColors.limeBright,
+                foregroundColor: AppColors.forestDark,
+                borderColor: selected ? AppColors.forest : Colors.white,
+                minWidth: 18,
+                height: 18,
+                fontSize: 10,
+              ),
+            ),
+        ],
+      );
+    }
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: destination.label,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(22),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(height: 34, child: Center(child: icon)),
+              const SizedBox(height: 1),
+              AnimatedDefaultTextStyle(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
+                style: GoogleFonts.inter(
+                  fontSize: 10.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? AppColors.forest : AppColors.textSecondary,
+                ),
+                child: Text(
+                  destination.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.visible,
+                  softWrap: false,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

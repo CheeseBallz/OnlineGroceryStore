@@ -2,6 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../providers/auth_provider.dart';
+import '../../theme/app_colors.dart';
+import '../../widgets/app_card.dart';
+import '../../widgets/brand_wordmark.dart';
+import '../../widgets/gradient_app_bar.dart';
 import 'admin_complaints.dart';
 import 'admin_orders.dart';
 import 'admin_products.dart';
@@ -24,29 +28,79 @@ class AdminHomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
+    final textTheme = Theme.of(context).textTheme;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Admin panel'),
+      backgroundColor: AppColors.background,
+      appBar: GradientAppBar(
+        title: 'Admin panel',
         actions: [
           IconButton(
             tooltip: 'Logout',
             onPressed: auth.isBusy ? null : () => _logout(context),
-            icon: const Icon(Icons.logout),
+            icon: const Icon(Icons.logout_rounded, color: Colors.white),
           ),
         ],
       ),
       body: SafeArea(
+        top: false,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 18, 16, 28),
           children: [
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.admin_panel_settings),
-                title: const Text('Store administration'),
-                subtitle: Text(auth.user?.email ?? 'Admin'),
+            AppCard(
+              padding: const EdgeInsets.all(18),
+              gradient: AppColors.softMintGradient,
+              borderColor: AppColors.border,
+              child: Row(
+                children: [
+                  Container(
+                    width: 54,
+                    height: 54,
+                    decoration: const BoxDecoration(
+                      gradient: AppColors.headerGradient,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.admin_panel_settings_rounded,
+                      color: Colors.white,
+                      size: 27,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Store administration',
+                          style: textTheme.titleMedium?.copyWith(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.charcoal,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          auth.user?.email ?? 'Admin',
+                          style: textTheme.bodySmall?.copyWith(
+                            fontSize: 12.5,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        const BrandWordmark(
+                          fontSize: 13,
+                          color: AppColors.forestDark,
+                          dotColor: AppColors.leaf,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 20),
+            const SectionHeader(title: 'Manage'),
+            const SizedBox(height: 10),
             _AdminTile(
               icon: Icons.inventory_2_outlined,
               title: 'Products',
@@ -58,7 +112,7 @@ class AdminHomeScreen extends StatelessWidget {
               ),
             ),
             _AdminTile(
-              icon: Icons.delivery_dining,
+              icon: Icons.delivery_dining_rounded,
               title: 'Rider applications',
               subtitle: 'Approve, reject and manage riders',
               onTap: () => Navigator.of(context).push(
@@ -78,7 +132,7 @@ class AdminHomeScreen extends StatelessWidget {
               ),
             ),
             _AdminTile(
-              icon: Icons.support_agent,
+              icon: Icons.support_agent_rounded,
               title: 'Complaints',
               subtitle: 'Review and resolve customer complaints',
               onTap: () => Navigator.of(context).push(
@@ -109,13 +163,62 @@ class _AdminTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      child: ListTile(
-        leading: Icon(icon),
-        title: Text(title),
-        subtitle: Text(subtitle),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: onTap,
+    final textTheme = Theme.of(context).textTheme;
+    return AppCard(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      onTap: onTap,
+      child: Row(
+        children: [
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: AppColors.mint,
+              borderRadius: BorderRadius.circular(15),
+            ),
+            child: Icon(icon, color: AppColors.forest, size: 23),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: textTheme.titleSmall?.copyWith(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.charcoal,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: textTheme.bodySmall?.copyWith(
+                    fontSize: 12,
+                    height: 1.35,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            width: 30,
+            height: 30,
+            decoration: const BoxDecoration(
+              color: AppColors.fieldFill,
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.chevron_right_rounded,
+              size: 19,
+              color: AppColors.textSecondary,
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -55,6 +55,13 @@ service cloud.firestore {
       allow create: if isOwner(uid);
       allow update: if isOwner(uid) || isAdmin();
       allow delete: if false;
+
+      // FCM device tokens owned by this user. The client stores one document
+      // per token and deletes it on logout; Cloud Functions read it with the
+      // Admin SDK to send rider-accepted order notifications.
+      match /devices/{deviceId} {
+        allow read, create, update, delete: if isOwner(uid);
+      }
     }
 
     // ------------------------------------------------------------------
@@ -129,8 +136,6 @@ service cloud.firestore {
           && resource.data.riderId == null
           && request.resource.data.status == 'assigned'
           && request.resource.data.riderId == request.auth.uid
-          && (!resource.data.keys().hasAny(['blockedRiderIds'])
-            || !resource.data.blockedRiderIds.hasAny([request.auth.uid]))
           && changedOnly([
             'status', 'riderId', 'riderName', 'assignedAt', 'updatedAt'
           ]))

@@ -49,11 +49,7 @@ void main() {
 
     test('delivery fee adds distance, weight and item surcharges', () {
       expect(
-        pricing.deliveryFee(
-          distanceKm: 7.5,
-          totalWeightKg: 6,
-          lineCount: 3,
-        ),
+        pricing.deliveryFee(distanceKm: 7.5, totalWeightKg: 6, lineCount: 3),
         275.0,
       );
       expect(
@@ -72,10 +68,7 @@ void main() {
       ];
 
       expect(pricing.subtotal(items), 740.0);
-      expect(
-        pricing.totalFor(items: items, distanceKm: 7.5),
-        940.0,
-      );
+      expect(pricing.totalFor(items: items, distanceKm: 7.5), 940.0);
     });
 
     test('line total and totals round to 2 decimal places', () {
@@ -84,10 +77,7 @@ void main() {
 
       expect(pricing.lineTotal(items.first), 10.01);
       expect(pricing.subtotal(items), 10.01);
-      expect(
-        pricing.totalFor(items: items, distanceKm: 1),
-        110.01,
-      );
+      expect(pricing.totalFor(items: items, distanceKm: 1), 110.01);
     });
 
     test('round2 rounds to two decimal places', () {
@@ -98,11 +88,7 @@ void main() {
     test('empty cart pays only the distance fee', () {
       expect(pricing.subtotal(const []), 0.0);
       expect(
-        pricing.deliveryFee(
-          distanceKm: 2,
-          totalWeightKg: 0,
-          lineCount: 0,
-        ),
+        pricing.deliveryFee(distanceKm: 2, totalWeightKg: 0, lineCount: 0),
         100.0,
       );
     });

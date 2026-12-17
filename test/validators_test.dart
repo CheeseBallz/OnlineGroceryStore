@@ -34,6 +34,24 @@ void main() {
     });
   });
 
+  group('phone', () {
+    test('accepts exactly 11 digits, ignoring spaces and dashes', () {
+      expect(Validators.phone('03001234567'), isNull);
+      expect(Validators.phone('0300-123 4567'), isNull);
+    });
+
+    test('rejects shorter or longer numbers', () {
+      expect(Validators.phone('0300123456'), contains('11 digits'));
+      expect(Validators.phone('030012345678'), contains('11 digits'));
+      expect(Validators.phone('+923001234567'), contains('11 digits'));
+    });
+
+    test('rejects an empty number', () {
+      expect(Validators.phone(''), contains('required'));
+      expect(Validators.phone(null), contains('required'));
+    });
+  });
+
   group('card details', () {
     test('accepts a 16-digit card number', () {
       expect(Validators.cardNumber('1234567812345678'), isNull);

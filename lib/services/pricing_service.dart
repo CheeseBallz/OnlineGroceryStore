@@ -109,13 +109,9 @@ class PricingService {
   }
 
   /// Final bill: subtotal + delivery fee. No discount.
-  double totalFor({
-    required List<CartItem> items,
-    required double distanceKm,
-  }) {
+  double totalFor({required List<CartItem> items, required double distanceKm}) {
     return round2(
-      subtotal(items) +
-          deliveryFeeFor(items: items, distanceKm: distanceKm),
+      subtotal(items) + deliveryFeeFor(items: items, distanceKm: distanceKm),
     );
   }
 }

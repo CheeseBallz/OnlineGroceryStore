@@ -224,7 +224,8 @@ class CheckoutProvider extends ChangeNotifier {
     }
     final distance = _distanceKm;
     if (distance == null || !distance.isFinite || distance <= 0) {
-      _errorMessage = 'Please choose a delivery location so we can calculate '
+      _errorMessage =
+          'Please choose a delivery location so we can calculate '
           'the road distance.';
       _notify();
       return null;
@@ -260,10 +261,7 @@ class CheckoutProvider extends ChangeNotifier {
       }).toList();
 
       final subtotal = _pricing.subtotal(items);
-      final fee = _pricing.deliveryFeeFor(
-        items: items,
-        distanceKm: distance,
-      );
+      final fee = _pricing.deliveryFeeFor(items: items, distanceKm: distance);
       final order = Order(
         uid: uid,
         items: orderItems,

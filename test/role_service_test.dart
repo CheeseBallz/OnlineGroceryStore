@@ -116,21 +116,24 @@ void main() {
     expect(access.isRider, isFalse);
   });
 
-  test('approved rider stream lists active flag and fetchApplication works', () async {
-    final app = application();
-    await createPending(app);
-    await service.approveRider(application: app, adminUid: 'admin-1');
+  test(
+    'approved rider stream lists active flag and fetchApplication works',
+    () async {
+      final app = application();
+      await createPending(app);
+      await service.approveRider(application: app, adminUid: 'admin-1');
 
-    final riders = await service.watchApprovedRiders().first;
-    expect(riders, hasLength(1));
-    expect(riders.single.uid, 'rider-1');
-    expect(riders.single.active, isTrue);
+      final riders = await service.watchApprovedRiders().first;
+      expect(riders, hasLength(1));
+      expect(riders.single.uid, 'rider-1');
+      expect(riders.single.active, isTrue);
 
-    final fetched = await service.fetchApplication('rider-1');
-    expect(fetched, isNotNull);
-    expect(fetched!.name, 'Rider One');
-    expect(fetched.status, RiderApplicationStatus.approved);
-  });
+      final fetched = await service.fetchApplication('rider-1');
+      expect(fetched, isNotNull);
+      expect(fetched!.name, 'Rider One');
+      expect(fetched.status, RiderApplicationStatus.approved);
+    },
+  );
 
   test('watchAccess emits pending then rider after approval', () async {
     final app = application();

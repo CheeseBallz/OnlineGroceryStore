@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 import '../models/order.dart';
+import '../theme/app_colors.dart';
 import '../utils/formatters.dart';
+import 'app_card.dart';
 
+/// Compact rounded status pill shared by customer, rider and admin screens.
 class OrderStatusChip extends StatelessWidget {
   const OrderStatusChip({super.key, required this.status});
 
@@ -10,20 +14,59 @@ class OrderStatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final (label, color) = switch (status) {
-      OrderStatuses.pending => ('Pending', Colors.orange),
-      OrderStatuses.assigned => ('Assigned', Colors.blue),
-      OrderStatuses.delivered => ('Delivered', Colors.green),
-      OrderStatuses.cancelled => ('Cancelled', scheme.error),
-      _ => (status, scheme.outline),
+    final (label, foreground, background) = switch (status) {
+      OrderStatuses.pending => (
+        'Pending',
+        AppColors.warningText,
+        AppColors.warningSoft,
+      ),
+      OrderStatuses.assigned => (
+        'Assigned',
+        AppColors.info,
+        AppColors.infoSoft,
+      ),
+      OrderStatuses.delivered => (
+        'Delivered',
+        AppColors.success,
+        AppColors.successSoft,
+      ),
+      OrderStatuses.cancelled => (
+        'Cancelled',
+        AppColors.error,
+        AppColors.errorSoft,
+      ),
+      _ => (status, AppColors.textSecondary, AppColors.fieldFill),
     };
-    return Chip(
-      label: Text(label),
-      labelStyle: TextStyle(color: color, fontWeight: FontWeight.w600),
-      side: BorderSide(color: color.withValues(alpha: 0.5)),
-      backgroundColor: color.withValues(alpha: 0.08),
-      visualDensity: VisualDensity.compact,
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: foreground,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: GoogleFonts.inter(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: foreground,
+              height: 1.1,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -46,109 +89,297 @@ class OrderDetailsView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final riderName = order.riderName?.trim() ?? '';
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Tracking ${order.trackingId}',
-                style: theme.textTheme.titleMedium,
+        AppCard(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: const BoxDecoration(
+                  gradient: AppColors.ctaGradient,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.receipt_long_rounded,
+                  color: Colors.white,
+                  size: 22,
+                ),
               ),
-            ),
-            OrderStatusChip(status: order.status),
-          ],
-        ),
-        if (order.createdAt != null)
-          Text(
-            order.createdAt!.toLocal().toString(),
-            style: theme.textTheme.bodySmall,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Tracking ${order.trackingId}',
+                      style: GoogleFonts.poppins(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.charcoal,
+                      ),
+                    ),
+                    if (order.createdAt != null) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.schedule_rounded,
+                            size: 14,
+                            color: AppColors.textHint,
+                          ),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              formatDateTime(order.createdAt!),
+                              style: GoogleFonts.inter(
+                                fontSize: 11.5,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              OrderStatusChip(status: order.status),
+            ],
           ),
-        const Divider(height: 24),
-        _sectionTitle(context, 'Customer'),
-        _row(context, 'Name', order.customerName.isEmpty ? '—' : order.customerName),
-        _row(
-          context,
-          'Phone',
-          order.customerPhone.isEmpty ? '—' : order.customerPhone,
         ),
-        _row(context, 'Payment', order.paymentMethod == 'cod'
-            ? 'Cash on Delivery'
-            : 'Card (simulated)'),
-        const Divider(height: 24),
-        _sectionTitle(context, 'Delivery'),
-        _row(context, 'Address', order.deliveryAddress),
-        _row(context, 'Billing address', order.billingAddress),
-        _row(context, 'Road distance', formatDistance(order.distanceKm)),
-        if (order.riderName != null && order.riderName!.isNotEmpty)
-          _row(context, 'Rider', order.riderName!),
-        if (showInternal) ...[
-          _row(context, 'Total weight', '${formatQuantity(order.totalWeightKg)} kg'),
-          _row(context, 'Distinct lines', '${order.lineCount}'),
-        ],
-        const Divider(height: 24),
-        _sectionTitle(context, 'Items'),
-        ...order.items.map(
-          (item) => ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(item.name),
-            subtitle: Text(
-              '${formatQuantity(item.qty)} ${item.unit} x '
-              '${formatMoney(item.unitPrice)}',
-            ),
-            trailing: Text(formatMoney(item.lineTotal)),
+        const SizedBox(height: 16),
+        const SectionHeader(title: 'Customer'),
+        const SizedBox(height: 8),
+        AppCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              _row(
+                'Name',
+                order.customerName.isEmpty ? '—' : order.customerName,
+              ),
+              _row(
+                'Phone',
+                order.customerPhone.isEmpty ? '—' : order.customerPhone,
+              ),
+              _row(
+                'Payment',
+                order.paymentMethod == 'cod'
+                    ? 'Cash on Delivery'
+                    : 'Card (simulated)',
+                last: true,
+              ),
+            ],
           ),
         ),
-        const Divider(height: 24),
-        _moneyRow(context, 'Subtotal', order.subtotal),
-        _moneyRow(context, 'Delivery fee', order.deliveryFee),
-        const Divider(height: 12),
-        _moneyRow(context, 'Total', order.total, emphasize: true),
+        const SizedBox(height: 16),
+        const SectionHeader(title: 'Delivery'),
+        const SizedBox(height: 8),
+        AppCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              _row('Address', order.deliveryAddress),
+              _row('Billing address', order.billingAddress),
+              _row('Road distance', formatDistance(order.distanceKm)),
+              if (riderName.isNotEmpty) _row('Rider', riderName),
+              if (showInternal) ...[
+                _row(
+                  'Total weight',
+                  '${formatQuantity(order.totalWeightKg)} kg',
+                ),
+                _row('Distinct lines', '${order.lineCount}'),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        const SectionHeader(title: 'Items'),
+        const SizedBox(height: 8),
+        AppCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              for (var i = 0; i < order.items.length; i++) ...[
+                _itemRow(order.items[i]),
+                if (i < order.items.length - 1) const Divider(height: 18),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        AppCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              _moneyRow('Subtotal', order.subtotal),
+              const SizedBox(height: 6),
+              _moneyRow('Delivery fee', order.deliveryFee),
+              const Divider(height: 22),
+              _moneyRow('Total', order.total, emphasize: true),
+            ],
+          ),
+        ),
         if (showInternal && order.deliveryAttempts.isNotEmpty) ...[
-          const Divider(height: 24),
-          _sectionTitle(context, 'Failed delivery attempts'),
-          ...order.deliveryAttempts.map(
-            (attempt) => ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.report_outlined),
-              title: Text(attempt.reason),
-              subtitle: Text(
-                '${attempt.riderName}'
-                '${attempt.at == null ? '' : ' • ${attempt.at!.toLocal()}'}',
-              ),
+          const SizedBox(height: 16),
+          const SectionHeader(title: 'Failed delivery attempts'),
+          const SizedBox(height: 8),
+          AppCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                for (var i = 0; i < order.deliveryAttempts.length; i++) ...[
+                  _attemptRow(order.deliveryAttempts[i]),
+                  if (i < order.deliveryAttempts.length - 1)
+                    const Divider(height: 18),
+                ],
+              ],
             ),
           ),
         ],
-        if (actions != null) ...[
-          const SizedBox(height: 16),
-          actions!,
-        ],
+        if (actions != null) ...[const SizedBox(height: 18), actions!],
       ],
     );
   }
 
-  Widget _sectionTitle(BuildContext context, String text) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Text(text, style: Theme.of(context).textTheme.titleMedium),
+  Widget _itemRow(OrderItem item) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          constraints: const BoxConstraints(minWidth: 30),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+          decoration: BoxDecoration(
+            color: AppColors.mint,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Text(
+            '${formatQuantity(item.qty)}×',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.inter(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: AppColors.forest,
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                item.name,
+                style: GoogleFonts.inter(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.charcoal,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '${formatQuantity(item.qty)} ${item.unit} x '
+                '${formatMoney(item.unitPrice)}',
+                style: GoogleFonts.inter(
+                  fontSize: 11.5,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          formatMoney(item.lineTotal),
+          style: GoogleFonts.poppins(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: AppColors.charcoal,
+          ),
+        ),
+      ],
     );
   }
 
-  Widget _row(BuildContext context, String label, String value) {
+  Widget _attemptRow(DeliveryAttempt attempt) {
+    final when = attempt.at == null ? '' : ' • ${formatDateTime(attempt.at!)}';
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 34,
+          height: 34,
+          decoration: const BoxDecoration(
+            color: AppColors.errorSoft,
+            shape: BoxShape.circle,
+          ),
+          child: const Icon(
+            Icons.report_outlined,
+            size: 17,
+            color: AppColors.error,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                attempt.reason,
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.charcoal,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '${attempt.riderName}$when',
+                style: GoogleFonts.inter(
+                  fontSize: 11.5,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _row(String label, String value, {bool last = false}) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+      padding: EdgeInsets.only(bottom: last ? 0 : 9),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(child: Text(label)),
+          Expanded(
+            child: Text(
+              label,
+              style: GoogleFonts.inter(
+                fontSize: 12.5,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ),
           const SizedBox(width: 12),
           Flexible(
             child: Text(
               value,
               textAlign: TextAlign.right,
-              style: const TextStyle(fontWeight: FontWeight.w500),
+              style: GoogleFonts.inter(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: AppColors.charcoal,
+                height: 1.35,
+              ),
             ),
           ),
         ],
@@ -156,19 +387,38 @@ class OrderDetailsView extends StatelessWidget {
     );
   }
 
-  Widget _moneyRow(
-    BuildContext context,
-    String label,
-    double amount, {
-    bool emphasize = false,
-  }) {
-    final style = emphasize
-        ? Theme.of(context).textTheme.titleMedium
-        : Theme.of(context).textTheme.bodyLarge;
+  Widget _moneyRow(String label, double amount, {bool emphasize = false}) {
     return Row(
       children: [
-        Expanded(child: Text(label, style: style)),
-        Text(formatMoney(amount), style: style),
+        Expanded(
+          child: Text(
+            label,
+            style: emphasize
+                ? GoogleFonts.poppins(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.charcoal,
+                  )
+                : GoogleFonts.inter(
+                    fontSize: 13,
+                    color: AppColors.textSecondary,
+                  ),
+          ),
+        ),
+        Text(
+          formatMoney(amount),
+          style: emphasize
+              ? GoogleFonts.poppins(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.forestDark,
+                )
+              : GoogleFonts.inter(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.charcoal,
+                ),
+        ),
       ],
     );
   }

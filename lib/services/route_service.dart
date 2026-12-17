@@ -30,11 +30,23 @@ class DeliveryLocation {
   final double? durationMinutes;
 }
 
-/// Dependency inversion boundary for ORS directions and reverse geocoding.
+/// One place suggestion returned by a map search.
+class PlaceSuggestion {
+  const PlaceSuggestion({required this.label, required this.point});
+
+  final String label;
+  final LatLng point;
+}
+
+/// Dependency inversion boundary for ORS directions, reverse geocoding and
+/// place search.
 abstract class RouteService {
   Future<DeliveryLocation> resolveDestination(LatLng destination);
 
   Future<String> reverseGeocode(LatLng point);
+
+  Future<List<PlaceSuggestion>> searchPlaces(String query) async =>
+      const <PlaceSuggestion>[];
 }
 
 /// OpenRouteService implementation. A route failure is surfaced to the
@@ -76,9 +88,9 @@ class OrsRouteService implements RouteService {
     );
 
     try {
-      final response = await _client.get(uri).timeout(
-        const Duration(seconds: 20),
-      );
+      final response = await _client
+          .get(uri)
+          .timeout(const Duration(seconds: 20));
       if (response.statusCode != 200) {
         throw const RouteFailure(
           'Could not calculate the delivery route. Please retry.',
@@ -122,9 +134,7 @@ class OrsRouteService implements RouteService {
         point: destination,
         address: address,
         distanceKm: distanceMeters / 1000,
-        durationMinutes: durationSeconds == null
-            ? null
-            : durationSeconds / 60,
+        durationMinutes: durationSeconds == null ? null : durationSeconds / 60,
       );
     } on RouteFailure {
       rethrow;
@@ -151,9 +161,9 @@ class OrsRouteService implements RouteService {
     });
 
     try {
-      final response = await _client.get(uri).timeout(
-        const Duration(seconds: 20),
-      );
+      final response = await _client
+          .get(uri)
+          .timeout(const Duration(seconds: 20));
       if (response.statusCode != 200) {
         throw const RouteFailure(
           'Could not find an address for this pin. Move the pin and retry.',
@@ -189,6 +199,284 @@ class OrsRouteService implements RouteService {
     } catch (_) {
       throw const RouteFailure(
         'Could not reach the address service. Check your connection and retry.',
+      );
+    }
+  }
+
+  @override
+  Future<List<PlaceSuggestion>> searchPlaces(String query) async {
+    final text = query.trim();
+    if (text.isEmpty) {
+      return const <PlaceSuggestion>[];
+    }
+    if (!_hasApiKey) {
+      throw const RouteFailure(
+        'Map search is not configured. Add ORS_API_KEY with --dart-define.',
+      );
+    }
+
+    final uri = Uri.https(_apiHost, '/pelias/v1/search', {
+      'api_key': _apiKey,
+      'text': text,
+      'size': '5',
+    });
+
+    try {
+      final response = await _client
+          .get(uri)
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200) {
+        throw const RouteFailure(
+          'Could not search places. Check your connection and retry.',
+        );
+      }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) {
+        throw const RouteFailure('Could not read place results. Please retry.');
+      }
+      final features = decoded['features'];
+      if (features is! List) {
+        return const <PlaceSuggestion>[];
+      }
+      final results = <PlaceSuggestion>[];
+      for (final feature in features) {
+        if (feature is! Map<String, dynamic>) {
+          continue;
+        }
+        final properties = feature['properties'];
+        final geometry = feature['geometry'];
+        final label = properties is Map<String, dynamic>
+            ? properties['label'] as String?
+            : null;
+        final coordinates = geometry is Map<String, dynamic>
+            ? geometry['coordinates']
+            : null;
+        if (label == null ||
+            label.trim().isEmpty ||
+            coordinates is! List ||
+            coordinates.length < 2) {
+          continue;
+        }
+        final longitude = (coordinates[0] as num?)?.toDouble();
+        final latitude = (coordinates[1] as num?)?.toDouble();
+        if (latitude == null || longitude == null) {
+          continue;
+        }
+        results.add(
+          PlaceSuggestion(
+            label: label.trim(),
+            point: LatLng(latitude, longitude),
+          ),
+        );
+      }
+      return results;
+    } on RouteFailure {
+      rethrow;
+    } catch (_) {
+      throw const RouteFailure(
+        'Could not search places. Check your connection and retry.',
+      );
+    }
+  }
+}
+
+/// Keyless OpenStreetMap fallback used when no ORS key is configured.
+///
+/// It uses the public OSRM demo server for driving distance/duration and
+/// Nominatim for reverse geocoding, so release builds work without build-time
+/// secrets. If reverse geocoding fails, a coordinate label is returned so the
+/// customer can still edit the address at checkout.
+class OsmRouteService implements RouteService {
+  OsmRouteService({http.Client? client}) : _client = client ?? http.Client();
+
+  final http.Client _client;
+
+  static const String _osrmHost = 'router.project-osrm.org';
+  static const String _nominatimHost = 'nominatim.openstreetmap.org';
+  static const String _userAgent =
+      'GroceryStore/1.0 (com.example.onlinegrocerystore)';
+  static const Map<String, String> _headers = {
+    'User-Agent': _userAgent,
+    'Accept': 'application/json',
+  };
+  static const LatLng storePoint = LatLng(
+    AppConfig.storeLat,
+    AppConfig.storeLng,
+  );
+
+  @override
+  Future<DeliveryLocation> resolveDestination(LatLng destination) async {
+    final route = await _drivingRoute(destination);
+    var address = '';
+    try {
+      address = await reverseGeocode(destination);
+    } on RouteFailure {
+      address = '';
+    }
+    if (address.trim().isEmpty) {
+      address =
+          'Pinned location (${destination.latitude.toStringAsFixed(5)}, '
+          '${destination.longitude.toStringAsFixed(5)})';
+    }
+    return DeliveryLocation(
+      point: destination,
+      address: address,
+      distanceKm: route.distanceKm,
+      durationMinutes: route.durationMinutes,
+    );
+  }
+
+  Future<({double distanceKm, double? durationMinutes})> _drivingRoute(
+    LatLng destination,
+  ) async {
+    final coordinates =
+        '${storePoint.longitude},${storePoint.latitude};'
+        '${destination.longitude},${destination.latitude}';
+    final uri = Uri.https(_osrmHost, '/route/v1/driving/$coordinates', {
+      'overview': 'false',
+    });
+
+    try {
+      final response = await _client
+          .get(uri, headers: _headers)
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200) {
+        throw const RouteFailure(
+          'Could not calculate the delivery route. Please retry.',
+        );
+      }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) {
+        throw const RouteFailure(
+          'Could not calculate the delivery route. Please retry.',
+        );
+      }
+      final routes = decoded['routes'];
+      if (routes is! List || routes.isEmpty) {
+        throw const RouteFailure(
+          'No driving route was found to this location.',
+        );
+      }
+      final route = routes.first;
+      if (route is! Map<String, dynamic>) {
+        throw const RouteFailure(
+          'Could not read the delivery route. Please retry.',
+        );
+      }
+      final distanceMeters = (route['distance'] as num?)?.toDouble();
+      final durationSeconds = (route['duration'] as num?)?.toDouble();
+      if (distanceMeters == null || distanceMeters <= 0) {
+        throw const RouteFailure(
+          'No driving route was found to this location.',
+        );
+      }
+      return (
+        distanceKm: distanceMeters / 1000,
+        durationMinutes: durationSeconds == null ? null : durationSeconds / 60,
+      );
+    } on RouteFailure {
+      rethrow;
+    } catch (_) {
+      throw const RouteFailure(
+        'Could not reach the routing service. Check your connection and retry.',
+      );
+    }
+  }
+
+  @override
+  Future<String> reverseGeocode(LatLng point) async {
+    final uri = Uri.https(_nominatimHost, '/reverse', {
+      'format': 'jsonv2',
+      'lat': point.latitude.toString(),
+      'lon': point.longitude.toString(),
+      'accept-language': 'en',
+    });
+
+    try {
+      final response = await _client
+          .get(uri, headers: _headers)
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200) {
+        throw const RouteFailure(
+          'Could not find an address for this pin. Move the pin and retry.',
+        );
+      }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) {
+        throw const RouteFailure(
+          'Could not read the address. Move the pin and retry.',
+        );
+      }
+      final label = decoded['display_name'];
+      if (label is! String || label.trim().isEmpty) {
+        throw const RouteFailure(
+          'No address was found for this pin. Move the pin and retry.',
+        );
+      }
+      return label.trim();
+    } on RouteFailure {
+      rethrow;
+    } catch (_) {
+      throw const RouteFailure(
+        'Could not reach the address service. Check your connection and retry.',
+      );
+    }
+  }
+
+  @override
+  Future<List<PlaceSuggestion>> searchPlaces(String query) async {
+    final text = query.trim();
+    if (text.isEmpty) {
+      return const <PlaceSuggestion>[];
+    }
+
+    final uri = Uri.https(_nominatimHost, '/search', {
+      'format': 'jsonv2',
+      'q': text,
+      'limit': '5',
+      'accept-language': 'en',
+    });
+
+    try {
+      final response = await _client
+          .get(uri, headers: _headers)
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200) {
+        throw const RouteFailure(
+          'Could not search places. Check your connection and retry.',
+        );
+      }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! List) {
+        throw const RouteFailure('Could not read place results. Please retry.');
+      }
+      final results = <PlaceSuggestion>[];
+      for (final entry in decoded) {
+        if (entry is! Map<String, dynamic>) {
+          continue;
+        }
+        final label = entry['display_name'];
+        final latitude = double.tryParse(entry['lat']?.toString() ?? '');
+        final longitude = double.tryParse(entry['lon']?.toString() ?? '');
+        if (label is! String ||
+            label.trim().isEmpty ||
+            latitude == null ||
+            longitude == null) {
+          continue;
+        }
+        results.add(
+          PlaceSuggestion(
+            label: label.trim(),
+            point: LatLng(latitude, longitude),
+          ),
+        );
+      }
+      return results;
+    } on RouteFailure {
+      rethrow;
+    } catch (_) {
+      throw const RouteFailure(
+        'Could not search places. Check your connection and retry.',
       );
     }
   }
