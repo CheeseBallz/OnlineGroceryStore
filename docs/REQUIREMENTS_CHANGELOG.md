@@ -79,7 +79,7 @@ the saved order.
   app.
 - Checkout keeps the three-step flow: delivery details (phone, map/address, billing) →
   bill summary → payment.
-- `flutter analyze` is clean and `flutter test` passes **63 tests** (including new pricing
+- `flutter analyze` is clean and `flutter test` passes **66 tests** (including new pricing
   tiers, rider/admin order lifecycle, and role application/approval/reapply/disable
   tests). Rules compiled and were deployed to `onlicerystore-7862c` on 2026-12-17.
 - Physical Android device testing is still required; the preparation workspace has no

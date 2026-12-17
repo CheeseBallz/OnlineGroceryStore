@@ -295,8 +295,12 @@ normal customer. The app never grants admin from signup.
 
 Map routing uses OpenRouteService:
 
-- Reverse geocoding: `GET https://api.openrouteservice.org/geocode/reverse`
-- Driving route: `GET https://api.openrouteservice.org/v2/directions/driving-car`
+- Reverse geocoding: `GET https://api.heigit.org/pelias/v1/reverse`
+- Driving route: `GET https://api.heigit.org/openrouteservice/v2/directions/driving-car`
+
+> The old `api.openrouteservice.org` host was shut down in late 2026. The app
+> uses the current `api.heigit.org` paths (`/pelias/v1/reverse` and
+> `/openrouteservice/v2/directions/driving-car`).
 
 The fixed store coordinates are in `lib/config/app_config.dart`:
 
@@ -345,7 +349,7 @@ Security notes:
 - [ ] `android/app/google-services.json` exists.
 - [ ] `flutter doctor` shows Android toolchain OK and `flutter devices` lists an emulator
       or physical phone.
-- [ ] `flutter pub get`, `flutter analyze` and `flutter test` are clean (**63 tests**).
+- [ ] `flutter pub get`, `flutter analyze` and `flutter test` are clean (**66 tests**).
 - [ ] ORS API key is ready and passed with `--dart-define=ORS_API_KEY=...`.
 - [ ] Starter catalog seeded by admin (or products added manually in `products`).
 - [ ] Windows Developer Mode enabled if building with plugins on Windows.

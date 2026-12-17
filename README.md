@@ -18,7 +18,7 @@ It expands the CS-281 C++ console project into:
 ## Current status
 
 - `flutter analyze`: **No issues found**
-- `flutter test`: **63 tests passed** (unit/service tests + one widget checkout
+- `flutter test`: **66 tests passed** (unit/service tests + one widget checkout
   flow)
 - Firebase project: `onlicerystore-7862c`
 - `firestore.rules`: **deployed to `onlicerystore-7862c` on 2026-12-17** using
@@ -317,6 +317,7 @@ test/
   checkout_flow_test.dart
   order_service_test.dart
   role_service_test.dart
+  route_service_test.dart
 ```
 
 ### Provider graph
@@ -466,7 +467,7 @@ flutter analyze
 flutter test
 ```
 
-The suite uses fakes and never touches real Firebase. Current result: **63
+The suite uses fakes and never touches real Firebase. Current result: **66
 tests passed**.
 
 | Test file | Covers |
@@ -480,6 +481,7 @@ tests passed**.
 | `checkout_flow_test.dart` | widget flow: delivery details → bill → payment → success, order saved, cart cleared |
 | `order_service_test.dart` | pending order shape/server timestamps, no card fields, atomic first claim, second claim rejected, return reason/attempt/block, delivered/closed rules, admin assign/unassign/cancel |
 | `role_service_test.dart` | pending access, approval writes role/request, reject + reapply, disable both docs, approved rider stream, live `watchAccess` transition |
+| `route_service_test.dart` | current `api.heigit.org` Pelias reverse + ORS directions URLs, response parsing, missing-key block, friendly failure |
 
 ## Known limitations and assumptions
 
@@ -519,7 +521,7 @@ tests passed**.
 
 1. Firebase Console: Email/Password enabled; `roles/{adminUid}` exists with
    `role: "admin"`, `active: true`; rules are the deployed version.
-2. `flutter pub get`, `flutter analyze`, `flutter test` — clean, 63 passing.
+2. `flutter pub get`, `flutter analyze`, `flutter test` — clean, 66 passing.
 3. Admin sign-in → Products → Seed starter catalog → verify 20 products in
    Firestore; edit a product's hidden weight; hide one and confirm it disappears
    from customer browsing.

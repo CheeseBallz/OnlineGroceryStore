@@ -17,7 +17,7 @@
 > (Rs. 0/50/100) plus hidden distinct-line surcharge (Rs. 0/25/50). Customers see only
 > the final delivery fee. Firestore rules enforce roles, ownership and rider
 > claim/return/deliver transitions without Cloud Functions or a paid plan. The code
-> is analyzer-clean and has 63 passing tests using fakes.”
+> is analyzer-clean and has 66 passing tests using fakes.”
 
 ## Three-minute demo path
 
@@ -254,8 +254,10 @@ total           = round2(subtotal + deliveryFee)
 
 `flutter_map` displays OpenStreetMap tiles and lets the customer tap a pin without
 needing a paid Google Maps key. ORS provides two free-tier REST calls:
-`/geocode/reverse` (pin → editable address label) and `/v2/directions/driving-car`
-(store → pin road distance/duration). `OrsRouteService` parses GeoJSON
+`/pelias/v1/reverse` (pin → editable address label) and
+`/openrouteservice/v2/directions/driving-car` (store → pin road distance/duration)
+on `api.heigit.org` (the old `api.openrouteservice.org` host was shut down in
+late 2026). `OrsRouteService` parses GeoJSON
 `features[0].properties.summary.distance` (meters → km) and `features[0].properties.label`.
 
 ### What happens when routing fails?
@@ -558,7 +560,7 @@ npx --yes firebase-tools deploy --only firestore:rules --project onlicerystore-7
       `onlicerystore-7862c`).
 - [ ] Admin Auth user exists and `roles/{adminUid}` = `role: "admin"`, `active: true`.
 - [ ] Catalog seeded by admin (20 products) or products added.
-- [ ] `flutter analyze` clean; `flutter test` 63 passing.
+- [ ] `flutter analyze` clean; `flutter test` 66 passing.
 - [ ] Phone/emulator online and running with `--dart-define=ORS_API_KEY=<key>`.
 - [ ] Demo accounts ready: customer, admin, two riders (or sign up live).
 - [ ] Firebase Console open to show `users`, `roles`, `riderRequests`, `products`,

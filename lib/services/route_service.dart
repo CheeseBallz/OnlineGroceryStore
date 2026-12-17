@@ -41,18 +41,24 @@ abstract class RouteService {
 /// checkout screen so the customer can retry; the fee is never silently
 /// changed.
 class OrsRouteService implements RouteService {
-  OrsRouteService({http.Client? client}) : _client = client ?? http.Client();
+  OrsRouteService({http.Client? client, String? apiKey})
+    : _client = client ?? http.Client(),
+      _apiKey = apiKey ?? AppConfig.orsApiKey;
 
   final http.Client _client;
+  final String _apiKey;
 
+  static const String _apiHost = 'api.heigit.org';
   static const LatLng storePoint = LatLng(
     AppConfig.storeLat,
     AppConfig.storeLng,
   );
 
+  bool get _hasApiKey => _apiKey.trim().isNotEmpty;
+
   @override
   Future<DeliveryLocation> resolveDestination(LatLng destination) async {
-    if (!AppConfig.hasOrsApiKey) {
+    if (!_hasApiKey) {
       throw const RouteFailure(
         'Map routing is not configured. Add ORS_API_KEY with --dart-define.',
       );
@@ -60,10 +66,10 @@ class OrsRouteService implements RouteService {
 
     final address = await reverseGeocode(destination);
     final uri = Uri.https(
-      'api.openrouteservice.org',
-      '/v2/directions/driving-car',
+      _apiHost,
+      '/openrouteservice/v2/directions/driving-car',
       {
-        'api_key': AppConfig.orsApiKey,
+        'api_key': _apiKey,
         'start': '${storePoint.longitude},${storePoint.latitude}',
         'end': '${destination.longitude},${destination.latitude}',
       },
@@ -131,14 +137,14 @@ class OrsRouteService implements RouteService {
 
   @override
   Future<String> reverseGeocode(LatLng point) async {
-    if (!AppConfig.hasOrsApiKey) {
+    if (!_hasApiKey) {
       throw const RouteFailure(
         'Map search is not configured. Add ORS_API_KEY with --dart-define.',
       );
     }
 
-    final uri = Uri.https('api.openrouteservice.org', '/geocode/reverse', {
-      'api_key': AppConfig.orsApiKey,
+    final uri = Uri.https(_apiHost, '/pelias/v1/reverse', {
+      'api_key': _apiKey,
       'point.lat': point.latitude.toString(),
       'point.lon': point.longitude.toString(),
       'size': '1',
