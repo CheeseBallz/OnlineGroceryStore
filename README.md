@@ -22,8 +22,8 @@ It expands the CS-281 C++ console project into:
 ## Current status
 
 - `flutter analyze`: **No issues found**
-- `flutter test`: **85 tests passed** (unit/service tests + widget checkout,
-  complaint detail and login tests)
+- `flutter test`: **87 tests passed** (unit/service tests + widget checkout,
+  swipe/nav, complaint detail and login tests)
 - Firebase project: `onlicerystore-7862c`
 - `firestore.rules`: **deployed to `onlicerystore-7862c` on 2026-12-17** with
   `firebase deploy --only firestore:rules`; the rules include the
@@ -39,9 +39,9 @@ It expands the CS-281 C++ console project into:
   Upgrade at
   <https://console.firebase.google.com/project/onlicerystore-7862c/usage/details>
   and rerun the deploy.
-- Release arm64 APK built at `build/app/outputs/flutter-apk/app-release.apk`
-  (with the Android SDK/Java toolchain found in this workspace). On-device
-  smoke testing is pending until a phone is connected to ADB.
+- Release arm64 APK rebuilt after the latest UI batch at
+  `build/app/outputs/flutter-apk/app-release.apk` (~21.9 MB). Install it on the
+  phone for final customer-flow smoke testing.
 - ORS API key is **not committed**. Pass it at build/run time with
   `--dart-define=ORS_API_KEY=<key>` and rotate it after the demo. Without a
   key, the app falls back to public OpenStreetMap routing/search (OSRM +
@@ -59,7 +59,9 @@ It expands the CS-281 C++ console project into:
   later in Profile, but it is **required before checkout** and is saved to the
   profile when continuing to the bill. Phone validation requires **exactly 11
   digits** (inputs accept digits only and cap at 11) across checkout, profile
-  edit and rider signup/reapply.
+  edit and rider signup/reapply. Profile no longer shows a delivery-address
+  row; the delivery location is chosen in checkout's map picker and saved to
+  the profile when continuing to the bill so Home's \"Deliver to\" stays in sync.
 - Catalog is read live from Firestore `products` where `active == true`; the
   app only starts the catalog stream after authentication because product reads
   require a signed-in user.
@@ -76,7 +78,10 @@ It expands the CS-281 C++ console project into:
   - If routing fails, checkout stays blocked and shows **Retry**; it never
     silently falls back to a guessed fee.
   - Billing address has a same-as-delivery checkbox; when unchecked, a separate
-    billing address is required.
+    billing address is required. If the delivery address is valid but the
+    billing address is missing/invalid, tapping **Review bill** smoothly scrolls
+    to the checkbox and blinks/highlights it twice while keeping the validation
+    message visible.
   - Payment is Cash on Delivery (`cod`) or Card (simulated, `card`). No card
     number, PIN or CVV is stored or sent; no payment method is selected by
     default.
@@ -92,8 +97,13 @@ It expands the CS-281 C++ console project into:
   longer has the "Rate your experience" section (FAQ remains).
 - The customer shell has a floating glassmorphic bottom navigation pill with a
   gradient knob that animates between destinations with a horizontal
-  stretch/vertical squash motion. Scrollable customer tabs reserve bottom
-  clearance so content is never covered; the knob is hidden on the Shop page.
+  stretch/vertical squash motion. The five main tabs live in a `PageView`:
+  swiping left/right changes pages and keeps the nav selection/knob in sync,
+  while tapping a tab animates the same page view. Shop remains a separate
+  overlay with no swipe. Scrollable customer tabs reserve bottom clearance
+  using the real safe-area inset, so content, the Cart totals/Proceed panel and
+  the Shop floating cart bar are never covered; the knob is hidden on the Shop
+  page.
 - On entering the customer shell, Android 13+/iOS notification permission is
   requested once if not determined. Profile shows notification status with
   **Turn on** / **Settings** actions. Device FCM tokens are stored at
@@ -203,11 +213,12 @@ ID (stored by `NotificationService` while signed in and deleted on logout).
 
 | Field | Type | Notes |
 |---|---|---|
-| `uid` | string | owner UID (matches `users/{uid}`) |
 | `token` | string | FCM registration token (same as document ID) |
 | `platform` | string | `android` / `ios` / `web` / etc. |
 | `updatedAt` | timestamp | server timestamp |
 
+The owning user UID is the parent `users/{uid}` path; writes use
+`SetOptions(merge: true)` and the Cloud Function reads document IDs as tokens.
 Only the owning user can read/write these device documents (rules). The
 `notifyCustomerOnOrderAssigned` Cloud Function reads them with the Admin SDK
 and deletes tokens that FCM reports as invalid/unregistered.
@@ -648,14 +659,16 @@ tests passed**.
 1. Firebase Console: Email/Password enabled; `roles/{adminUid}` exists with
    `role: "admin"`, `active: true`; rules are the deployed version; Blaze plan
    enabled and `notifyCustomerOnOrderAssigned` deployed (for push).
-2. `flutter pub get`, `flutter analyze`, `flutter test` — clean, 85 passing.
+2. `flutter pub get`, `flutter analyze`, `flutter test` — clean, 87 passing.
 3. Admin sign-in → Products → Seed starter catalog → verify 20 products in
    Firestore; edit a product's hidden weight; hide one and confirm it disappears
    from customer browsing.
 4. Customer signup/login → floating glass nav pill visible with sliding
-   squash/stretch knob; notification permission prompt appears once (Android
-   13+/iOS); My Orders empty; browse catalog; add items; merge a duplicate;
-   remove one. Check Profile notification status On/Turn on/Settings.
+   squash/stretch knob; swipe left/right and confirm the pages and nav knob stay
+   in sync; notification permission prompt appears once (Android 13+/iOS);
+   My Orders empty; browse catalog; add items; merge a duplicate; remove one.
+   Check Profile notification status On/Turn on/Settings and confirm the old
+   delivery-address row is gone.
 5. Customer signup phone: verify fewer/more than 11 digits is rejected and
    inputs accept digits only (same rule in Profile edit and rider signup/reapply).
 6. Checkout without phone / without map pin → blocked with clear messages. Add
@@ -664,7 +677,9 @@ tests passed**.
    permission prompt), and pin tap; tap **Use this location** → ORS address and
    distance; verify route failure shows Retry when offline.
 7. Check bill shows only final delivery fee; test same-as-delivery checked and
-   unchecked; choose COD or Card; place order. Confirm:
+   unchecked; with it unchecked and billing blank, tap **Review bill** and
+   confirm the page scrolls to the checkbox and double-blinks it. Choose COD or
+   Card; place order. Confirm:
    - success screen shows `TRK####` and Pending;
    - cart cleared; Back cannot return to checkout;
    - `orders/{id}` has calculated fee, pending status, no card fields;

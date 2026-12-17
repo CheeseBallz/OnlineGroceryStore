@@ -15,8 +15,8 @@ import '../../widgets/brand_wordmark.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/skeletons.dart';
 
-/// Customer profile tab: identity card, phone/address editing, password link
-/// and logout.
+/// Customer profile tab: identity card, phone editing, password link and
+/// logout.
 class ProfileTab extends StatelessWidget {
   const ProfileTab({
     super.key,
@@ -66,35 +66,6 @@ class ProfileTab extends StatelessWidget {
     }
   }
 
-  Future<void> _editAddress(BuildContext context) async {
-    final auth = context.read<AuthProvider>();
-    final saved = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => _EditFieldSheet(
-        title: 'Edit delivery address',
-        description:
-            'This address is shown on your Home screen as "Deliver to".',
-        initialValue: profile?.address ?? '',
-        hintText: 'House, street, area, city',
-        maxLines: 3,
-        keyboardType: TextInputType.streetAddress,
-        validator: Validators.address,
-        saveLabel: 'Save address',
-        onSubmit: (value) async {
-          final ok = await auth.updateAddress(value);
-          return ok
-              ? null
-              : (auth.errorMessage ?? 'Could not save your address.');
-        },
-      ),
-    );
-    if (saved == true) {
-      onProfileUpdated();
-    }
-  }
-
   Future<void> _logout(BuildContext context) async {
     final auth = context.read<AuthProvider>();
     final success = await auth.logout();
@@ -117,7 +88,6 @@ class ProfileTab extends StatelessWidget {
         : (auth.user?.email ?? '');
     final username = profile?.username.trim() ?? '';
     final phone = profile?.phone.trim() ?? '';
-    final address = profile?.address.trim() ?? '';
 
     return ColoredBox(
       color: AppColors.background,
@@ -262,7 +232,7 @@ class ProfileTab extends StatelessWidget {
                   ],
                 ],
                 const SizedBox(height: 16),
-                const SectionHeader(title: 'Contact & delivery'),
+                const SectionHeader(title: 'Contact details'),
                 const SizedBox(height: 8),
                 AppCard(
                   padding: EdgeInsets.zero,
@@ -275,17 +245,6 @@ class ProfileTab extends StatelessWidget {
                         empty: phone.isEmpty,
                         editTooltip: 'Edit phone number',
                         onEdit: () => _editPhone(context),
-                      ),
-                      const Divider(height: 1, indent: 16, endIndent: 16),
-                      _ContactRow(
-                        icon: Icons.location_on_outlined,
-                        label: 'Delivery address',
-                        value: address.isNotEmpty
-                            ? address
-                            : 'Add your delivery address',
-                        empty: address.isEmpty,
-                        editTooltip: 'Edit delivery address',
-                        onEdit: () => _editAddress(context),
                       ),
                       const Divider(height: 1, indent: 16, endIndent: 16),
                       _ContactRow(
@@ -541,7 +500,7 @@ class _ProfileHeader extends StatelessWidget {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        'Your account and delivery details',
+                        'Your account and contact details',
                         style: GoogleFonts.inter(
                           fontSize: 12.5,
                           color: Colors.white.withValues(alpha: 0.82),
@@ -734,7 +693,6 @@ class _EditFieldSheet extends StatefulWidget {
     required this.validator,
     required this.saveLabel,
     required this.onSubmit,
-    this.maxLines = 1,
     this.keyboardType,
     this.inputFormatters,
   });
@@ -746,7 +704,6 @@ class _EditFieldSheet extends StatefulWidget {
   final FormFieldValidator<String> validator;
   final String saveLabel;
   final Future<String?> Function(String value) onSubmit;
-  final int maxLines;
   final TextInputType? keyboardType;
   final List<TextInputFormatter>? inputFormatters;
 
@@ -832,12 +789,9 @@ class _EditFieldSheetState extends State<_EditFieldSheet> {
               TextFormField(
                 controller: _controller,
                 autofocus: true,
-                maxLines: widget.maxLines,
                 keyboardType: widget.keyboardType,
                 inputFormatters: widget.inputFormatters,
-                textInputAction: widget.maxLines > 1
-                    ? TextInputAction.newline
-                    : TextInputAction.done,
+                textInputAction: TextInputAction.done,
                 validator: widget.validator,
                 decoration: InputDecoration(hintText: widget.hintText),
               ),

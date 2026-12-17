@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart' show LatLng;
@@ -27,9 +29,11 @@ class CheckoutScreen extends StatefulWidget {
   State<CheckoutScreen> createState() => _CheckoutScreenState();
 }
 
-class _CheckoutScreenState extends State<CheckoutScreen> {
+class _CheckoutScreenState extends State<CheckoutScreen>
+    with SingleTickerProviderStateMixin {
   final _addressFormKey = GlobalKey<FormState>();
   final _paymentFormKey = GlobalKey<FormState>();
+  final _billingToggleKey = GlobalKey();
 
   final _nameController = TextEditingController();
   final _phoneController = TextEditingController();
@@ -42,10 +46,15 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   int _step = 0;
   bool _showPaymentError = false;
   bool _savingPhone = false;
+  late final AnimationController _billingBlinkController;
 
   @override
   void initState() {
     super.initState();
+    _billingBlinkController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) {
         return;
@@ -76,6 +85,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
   @override
   void dispose() {
+    _billingBlinkController.dispose();
     _nameController.dispose();
     _phoneController.dispose();
     _deliveryController.dispose();
@@ -130,11 +140,41 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     );
   }
 
+  void _guideToBillingToggle() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final targetContext = _billingToggleKey.currentContext;
+      if (targetContext == null || !targetContext.mounted) {
+        return;
+      }
+      Scrollable.ensureVisible(
+        targetContext,
+        duration: const Duration(milliseconds: 420),
+        curve: Curves.easeOutCubic,
+        alignment: 0.42,
+      ).whenComplete(() {
+        if (mounted) {
+          _billingBlinkController.forward(from: 0);
+        }
+      });
+    });
+  }
+
   Future<void> _goToBill() async {
+    final checkout = context.read<CheckoutProvider>();
     if (_addressFormKey.currentState?.validate() != true) {
+      final deliveryValid =
+          Validators.address(_deliveryController.text) == null;
+      final billingInvalid =
+          Validators.address(_billingController.text) != null;
+      if (!checkout.sameAsDelivery && deliveryValid && billingInvalid) {
+        _guideToBillingToggle();
+      }
       return;
     }
-    final checkout = context.read<CheckoutProvider>();
     if (checkout.distanceKm == null || checkout.deliveryLat == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -147,6 +187,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
 
+    if (_savingPhone) {
+      return;
+    }
     setState(() {
       _savingPhone = true;
     });
@@ -155,10 +198,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     if (!mounted) {
       return;
     }
-    setState(() {
-      _savingPhone = false;
-    });
     if (!saved) {
+      setState(() {
+        _savingPhone = false;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -168,6 +211,16 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       );
       return;
     }
+
+    // Keep Home's "Deliver to" label in sync with the checkout map choice.
+    // A failed save must not block checkout; the order carries its own address.
+    await auth.updateAddress(_deliveryController.text.trim());
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _savingPhone = false;
+    });
 
     checkout.setCustomer(
       name: _nameController.text,
@@ -360,163 +413,213 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
     return Form(
       key: _addressFormKey,
-      child: ListView(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-        children: [
-          Text(
-            'Where should we deliver?',
-            style: textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w700,
-              color: AppColors.charcoal,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Where should we deliver?',
+              style: textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: AppColors.charcoal,
+              ),
             ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Add your contact details and pin your address on the map.',
-            style: textTheme.bodySmall?.copyWith(
-              color: AppColors.textSecondary,
-              fontSize: 12.5,
+            const SizedBox(height: 4),
+            Text(
+              'Add your contact details and pin your address on the map.',
+              style: textTheme.bodySmall?.copyWith(
+                color: AppColors.textSecondary,
+                fontSize: 12.5,
+              ),
             ),
-          ),
-          const SizedBox(height: 16),
-          AppCard(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 34,
-                      height: 34,
-                      decoration: const BoxDecoration(
-                        color: AppColors.mint,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.person_outline_rounded,
-                        size: 18,
-                        color: AppColors.forest,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Contact details',
-                        style: textTheme.titleMedium?.copyWith(
-                          fontSize: 15,
-                          color: AppColors.charcoal,
+            const SizedBox(height: 16),
+            AppCard(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: const BoxDecoration(
+                          color: AppColors.mint,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.person_outline_rounded,
+                          size: 18,
+                          color: AppColors.forest,
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                TextFormField(
-                  key: const ValueKey('checkout-name'),
-                  controller: _nameController,
-                  textInputAction: TextInputAction.next,
-                  decoration: const InputDecoration(
-                    labelText: 'Full name',
-                    prefixIcon: Icon(Icons.person_outline_rounded),
-                  ),
-                  validator: Validators.name,
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  key: const ValueKey('checkout-phone'),
-                  controller: _phoneController,
-                  keyboardType: TextInputType.phone,
-                  textInputAction: TextInputAction.next,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(11),
-                  ],
-                  decoration: const InputDecoration(
-                    labelText: 'Phone number',
-                    hintText: '03xxxxxxxxx',
-                    helperText:
-                        'Exactly 11 digits so the rider can contact you.',
-                    prefixIcon: Icon(Icons.phone_outlined),
-                  ),
-                  validator: Validators.phone,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          _MapPreviewCard(distance: distance, onPick: _pickLocation),
-          const SizedBox(height: 14),
-          AppCard(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 34,
-                      height: 34,
-                      decoration: const BoxDecoration(
-                        color: AppColors.mint,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.location_on_outlined,
-                        size: 18,
-                        color: AppColors.forest,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Addresses',
-                        style: textTheme.titleMedium?.copyWith(
-                          fontSize: 15,
-                          color: AppColors.charcoal,
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Contact details',
+                          style: textTheme.titleMedium?.copyWith(
+                            fontSize: 15,
+                            color: AppColors.charcoal,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                TextFormField(
-                  key: const ValueKey('checkout-delivery'),
-                  controller: _deliveryController,
-                  maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: 'Delivery address',
-                    hintText: 'House, street, area, city',
-                    helperText: 'Prefilled from the map and editable.',
+                    ],
                   ),
-                  validator: Validators.address,
-                ),
-                CheckboxListTile(
-                  value: checkout.sameAsDelivery,
-                  onChanged: (value) {
-                    if (value == null) {
-                      return;
-                    }
-                    context.read<CheckoutProvider>().setSameAsDelivery(value);
-                  },
-                  title: const Text('Billing address is the same as delivery'),
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  activeColor: AppColors.leaf,
-                ),
-                if (!checkout.sameAsDelivery)
+                  const SizedBox(height: 14),
                   TextFormField(
-                    key: const ValueKey('checkout-billing'),
-                    controller: _billingController,
+                    key: const ValueKey('checkout-name'),
+                    controller: _nameController,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(
+                      labelText: 'Full name',
+                      prefixIcon: Icon(Icons.person_outline_rounded),
+                    ),
+                    validator: Validators.name,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    key: const ValueKey('checkout-phone'),
+                    controller: _phoneController,
+                    keyboardType: TextInputType.phone,
+                    textInputAction: TextInputAction.next,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(11),
+                    ],
+                    decoration: const InputDecoration(
+                      labelText: 'Phone number',
+                      hintText: '03xxxxxxxxx',
+                      helperText:
+                          'Exactly 11 digits so the rider can contact you.',
+                      prefixIcon: Icon(Icons.phone_outlined),
+                    ),
+                    validator: Validators.phone,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            _MapPreviewCard(distance: distance, onPick: _pickLocation),
+            const SizedBox(height: 14),
+            AppCard(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: const BoxDecoration(
+                          color: AppColors.mint,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.location_on_outlined,
+                          size: 18,
+                          color: AppColors.forest,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Addresses',
+                          style: textTheme.titleMedium?.copyWith(
+                            fontSize: 15,
+                            color: AppColors.charcoal,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  TextFormField(
+                    key: const ValueKey('checkout-delivery'),
+                    controller: _deliveryController,
                     maxLines: 2,
                     decoration: const InputDecoration(
-                      labelText: 'Billing address',
+                      labelText: 'Delivery address',
                       hintText: 'House, street, area, city',
+                      helperText: 'Prefilled from the map and editable.',
                     ),
                     validator: Validators.address,
                   ),
-              ],
+                  AnimatedBuilder(
+                    key: const ValueKey('checkout-billing-highlight'),
+                    animation: _billingBlinkController,
+                    builder: (context, child) {
+                      final pulse = math
+                          .sin(_billingBlinkController.value * math.pi * 2)
+                          .abs();
+                      return DecoratedBox(
+                        key: _billingToggleKey,
+                        decoration: BoxDecoration(
+                          color: Color.lerp(
+                            Colors.transparent,
+                            AppColors.limeBright.withValues(alpha: 0.3),
+                            pulse,
+                          ),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: Color.lerp(
+                              Colors.transparent,
+                              AppColors.leaf.withValues(alpha: 0.9),
+                              pulse,
+                            )!,
+                            width: 1.4,
+                          ),
+                          boxShadow: pulse > 0.02
+                              ? [
+                                  BoxShadow(
+                                    color: AppColors.leaf.withValues(
+                                      alpha: 0.2 * pulse,
+                                    ),
+                                    blurRadius: 14,
+                                    spreadRadius: 1,
+                                    offset: const Offset(0, 3),
+                                  ),
+                                ]
+                              : null,
+                        ),
+                        child: child,
+                      );
+                    },
+                    child: CheckboxListTile(
+                      key: const ValueKey('checkout-billing-toggle'),
+                      value: checkout.sameAsDelivery,
+                      onChanged: (value) {
+                        if (value == null) {
+                          return;
+                        }
+                        _billingBlinkController.reset();
+                        context.read<CheckoutProvider>().setSameAsDelivery(
+                          value,
+                        );
+                      },
+                      title: const Text(
+                        'Billing address is the same as delivery',
+                      ),
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      activeColor: AppColors.leaf,
+                    ),
+                  ),
+                  if (!checkout.sameAsDelivery)
+                    TextFormField(
+                      key: const ValueKey('checkout-billing'),
+                      controller: _billingController,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'Billing address',
+                        hintText: 'House, street, area, city',
+                      ),
+                      validator: Validators.address,
+                    ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

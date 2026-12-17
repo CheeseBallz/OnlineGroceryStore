@@ -24,9 +24,11 @@ import 'support_tab.dart';
 /// Root customer experience with the five-tab bottom navigation:
 /// Home · Orders · Cart · Support · Profile.
 ///
-/// The dedicated Shop page is an overlay page inside the shell (index
-/// [shopPage]) so it still shows the bottom navigation and can be reached
-/// from Home, the Orders/Cart empty states and the legacy `/store` routes.
+/// Horizontal swipes across the main pages stay in sync with the floating
+/// navigation pill. The dedicated Shop page is an overlay page inside the
+/// shell (index [shopPage]) so it still shows the bottom navigation and can
+/// be reached from Home, the Orders/Cart empty states and the legacy `/store`
+/// routes.
 class CustomerShell extends StatefulWidget {
   const CustomerShell({super.key, this.initialIndex = 0});
 
@@ -56,6 +58,8 @@ class CustomerShell extends StatefulWidget {
 class _CustomerShellState extends State<CustomerShell>
     with WidgetsBindingObserver {
   late int _index;
+  late final PageController _pageController;
+  int? _programmaticTargetPage;
   final TextEditingController _shopSearchController = TextEditingController();
   final FocusNode _shopSearchFocus = FocusNode();
   String _shopCategory = 'All';
@@ -73,6 +77,11 @@ class _CustomerShellState extends State<CustomerShell>
     _index = widget.initialIndex.clamp(
       CustomerShell.homeTab,
       CustomerShell.shopPage,
+    );
+    _pageController = PageController(
+      initialPage: _index == CustomerShell.shopPage
+          ? CustomerShell.homeTab
+          : _index,
     );
     _lastTabRequest = CustomerShell._tabRequestCounter.value;
     CustomerShell._tabRequestCounter.addListener(_handleTabRequest);
@@ -120,6 +129,7 @@ class _CustomerShellState extends State<CustomerShell>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     CustomerShell._tabRequestCounter.removeListener(_handleTabRequest);
+    _pageController.dispose();
     _shopSearchController.dispose();
     _shopSearchFocus.dispose();
     super.dispose();
@@ -164,15 +174,90 @@ class _CustomerShellState extends State<CustomerShell>
     }
   }
 
-  void _selectTab(int index) {
-    if (index == _index) {
+  void _applyMainTab(int page, {bool dismissFocus = false}) {
+    final tab = page.clamp(CustomerShell.homeTab, CustomerShell.profileTab);
+    if (tab == _index) {
       return;
     }
-    FocusScope.of(context).unfocus();
-    if (index == CustomerShell.profileTab) {
+    if (dismissFocus) {
+      FocusScope.of(context).unfocus();
+    }
+    if (tab == CustomerShell.profileTab) {
       unawaited(_refreshNotificationPermission());
     }
-    setState(() => _index = index);
+    setState(() => _index = tab);
+  }
+
+  void _handlePageChanged(int page) {
+    if (_programmaticTargetPage != null || _index == CustomerShell.shopPage) {
+      return;
+    }
+    _applyMainTab(page, dismissFocus: true);
+  }
+
+  Future<void> _animatePageTo(int page) async {
+    if (!_pageController.hasClients) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _index == page && _pageController.hasClients) {
+          _pageController.jumpToPage(page);
+        }
+      });
+      return;
+    }
+    _programmaticTargetPage = page;
+    try {
+      await _pageController.animateToPage(
+        page,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      );
+    } finally {
+      if (_programmaticTargetPage == page) {
+        _programmaticTargetPage = null;
+        if (mounted && _index != CustomerShell.shopPage) {
+          final settled = _pageController.hasClients
+              ? _pageController.page?.round()
+              : null;
+          if (settled != null &&
+              settled >= CustomerShell.homeTab &&
+              settled <= CustomerShell.profileTab &&
+              settled != _index) {
+            _applyMainTab(settled);
+          }
+        }
+      }
+    }
+  }
+
+  void _selectTab(int index) {
+    final target = index.clamp(CustomerShell.homeTab, CustomerShell.shopPage);
+    if (target == _index) {
+      return;
+    }
+    final wasShop = _index == CustomerShell.shopPage;
+    FocusScope.of(context).unfocus();
+    if (target == CustomerShell.profileTab) {
+      unawaited(_refreshNotificationPermission());
+    }
+    if (target == CustomerShell.shopPage) {
+      setState(() => _index = target);
+      return;
+    }
+    if (wasShop) {
+      setState(() => _index = target);
+      if (_pageController.hasClients) {
+        _pageController.jumpToPage(target);
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _index == target && _pageController.hasClients) {
+            _pageController.jumpToPage(target);
+          }
+        });
+      }
+      return;
+    }
+    setState(() => _index = target);
+    unawaited(_animatePageTo(target));
   }
 
   void _openShop({String? category, bool focusSearch = false}) {
@@ -193,7 +278,7 @@ class _CustomerShellState extends State<CustomerShell>
     }
   }
 
-  void _openCheckout() {
+  Future<void> _openCheckout() async {
     final cart = context.read<CartProvider>();
     if (cart.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -203,7 +288,13 @@ class _CustomerShellState extends State<CustomerShell>
       );
       return;
     }
-    Navigator.of(context).pushNamed(AppRoutes.checkout);
+    await Navigator.of(context).pushNamed(AppRoutes.checkout);
+    if (!mounted) {
+      return;
+    }
+    // Checkout saves the map-selected delivery address; refresh so Home's
+    // "Deliver to" label reflects it as soon as the route returns.
+    unawaited(_loadProfile(showLoading: false));
   }
 
   Widget _buildTab(int index) {
@@ -264,13 +355,36 @@ class _CustomerShellState extends State<CustomerShell>
         backgroundColor: AppColors.background,
         extendBody: true,
         body: IndexedStack(
-          index: _index,
+          index: _index == CustomerShell.shopPage ? 1 : 0,
           children: [
-            for (var i = 0; i <= CustomerShell.shopPage; i++)
-              HeroMode(
-                enabled: _index == i,
-                child: TickerMode(enabled: _index == i, child: _buildTab(i)),
+            PageView(
+              controller: _pageController,
+              onPageChanged: _handlePageChanged,
+              children: [
+                for (
+                  var i = CustomerShell.homeTab;
+                  i <= CustomerShell.profileTab;
+                  i++
+                )
+                  _KeepAliveTab(
+                    key: ValueKey<int>(i),
+                    child: HeroMode(
+                      enabled: _index == i,
+                      child: TickerMode(
+                        enabled: _index == i,
+                        child: _buildTab(i),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            HeroMode(
+              enabled: _index == CustomerShell.shopPage,
+              child: TickerMode(
+                enabled: _index == CustomerShell.shopPage,
+                child: _buildTab(CustomerShell.shopPage),
               ),
+            ),
           ],
         ),
         bottomNavigationBar: _CustomerBottomNav(
@@ -279,6 +393,27 @@ class _CustomerShellState extends State<CustomerShell>
         ),
       ),
     );
+  }
+}
+
+class _KeepAliveTab extends StatefulWidget {
+  const _KeepAliveTab({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAliveTab> createState() => _KeepAliveTabState();
+}
+
+class _KeepAliveTabState extends State<_KeepAliveTab>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }
 

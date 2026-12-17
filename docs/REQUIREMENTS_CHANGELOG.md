@@ -3,6 +3,21 @@
 This file records requirement changes made after the initial project brief. Later stages
 must follow the newest rules here, not the superseded ones.
 
+## 2026-12-18 — Swipe navigation, Profile cleanup, checkout billing guidance and Cart placement
+
+| # | Module | Change | Supersedes |
+|---|---|---|---|
+| 1 | Customer navigation | The five main customer tabs now live in a horizontal `PageView`. Swiping left/right changes pages and keeps the floating nav selection/knob in sync through `onPageChanged`; tapping a tab animates the same page view. Each tab keeps its state alive, and Shop remains a separate overlay with no page swipe. | Tab changes only through nav taps using an `IndexedStack`. |
+| 2 | Profile | The delivery-address row and edit sheet are removed from Profile. Profile shows phone and email under **Contact details**; the delivery location is chosen from the checkout map picker, and continuing to the bill saves it to `users/{uid}.address` so Home's **Deliver to** label stays in sync. | Editable delivery address in Profile. |
+| 3 | Checkout billing guidance | When the delivery address is valid, **Billing address is the same as delivery** is unchecked and the billing address is empty/invalid, tapping **Review bill** keeps the customer on step 1, smoothly scrolls to the checkbox and double-blinks/highlights it while the validation error remains visible. | Silent form validation failure with no guidance. |
+| 4 | Cart/bottom clearance | `customerNavInset` now derives the real bottom safe area from the larger of `padding`/`viewPadding`. `Scaffold` strips body bottom padding when a bottom navigation bar exists, which previously left the Cart totals/Proceed panel and Shop cart bar too close to the floating pill. | Inset based only on `MediaQuery.padding.bottom`. |
+
+Test status: **87 tests passed**, analyzer clean. New widget tests cover swipe/nav sync
+and the checkout billing scroll/double-blink guidance. Release arm64 APK rebuilt at
+`build/app/outputs/flutter-apk/app-release.apk`.
+
+---
+
 ## 2026-12-17 — Rider return, numbered complaints, phone rule, glass nav, FCM push and map search
 
 This entry refines the three-role expansion from the same day.
@@ -29,7 +44,7 @@ This entry refines the three-role expansion from the same day.
   `functions/` and verify push end-to-end on a physical device.
 - Existing tests remain green; new tests cover returned-order availability, 11-digit phone,
   complaint numbering/detail/resolve, place search, logout cleanup ordering and base auth
-  flows. Current suite: **85 tests passed**, analyzer clean.
+  flows. At that stage: **85 tests passed**, analyzer clean.
 - Release arm64 APK built successfully at
   `build/app/outputs/flutter-apk/app-release.apk`; on-device smoke test is pending until
   a phone is connected to ADB.
@@ -37,6 +52,9 @@ This entry refines the three-role expansion from the same day.
 ---
 
 ## 2026-12-17 — Three-role expansion, Firestore catalog, ORS and hidden-weight pricing
+
+> **Superseded in part** by the rider-return, complaints/Support, phone, navigation, FCM
+> push and map-search entry above (same day). Keep this section for historical context.
 
 This entry supersedes the flat Rs. 500 delivery fee and the hardcoded 20-item catalog from
 2026-12-16. Loyalty points and discounts remain removed.

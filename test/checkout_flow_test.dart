@@ -129,7 +129,112 @@ void main() {
     expect(orderService.lastOrder!.deliveryAddress, 'House 1, Street 2');
     expect(orderService.lastOrder!.billingAddress, 'Office 3, Street 4');
     expect(orderService.lastOrder!.distanceKm, 4.5);
+    expect(authService.address, 'House 1, Street 2');
   });
+
+  testWidgets(
+    'review bill scrolls to the billing toggle and blinks it when billing is missing',
+    (tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final pricing = PricingService();
+      final cart = CartProvider(pricing);
+      final orderService = _FakeOrderService();
+      final authService = _FakeAuthService();
+      final auth = AuthProvider(authService);
+      authService.emit(
+        const AuthUser(uid: 'user-1', email: 'test@example.com'),
+      );
+      final checkout = CheckoutProvider(
+        orderService: orderService,
+        pricingService: pricing,
+      );
+      cart.setCurrentUser('user-1');
+      checkout.setCurrentUser('user-1');
+      cart.addItem(catalog.firstWhere((product) => product.name == 'apple'), 1);
+
+      addTearDown(() {
+        checkout.dispose();
+        cart.dispose();
+        auth.dispose();
+        authService.dispose();
+      });
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AuthProvider>.value(value: auth),
+            ChangeNotifierProvider<CartProvider>.value(value: cart),
+            ChangeNotifierProvider<CheckoutProvider>.value(value: checkout),
+          ],
+          child: MaterialApp(
+            home: const CheckoutScreen(),
+            onGenerateRoute: AppRoutes.onGenerateRoute,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      checkout.setDeliveryLocation(
+        lat: 33.71,
+        lng: 73.02,
+        address: 'House 1, Street 2',
+        distanceKm: 4.5,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('checkout-name')),
+        'Test Customer',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('checkout-phone')),
+        '03001234567',
+      );
+      final scrollable = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('checkout-delivery')),
+        150,
+        scrollable: scrollable,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('checkout-delivery')),
+        'House 1, Street 2',
+      );
+
+      // Start from the top so the billing toggle is off-screen and the page
+      // has to be dragged down to it.
+      tester.state<ScrollableState>(scrollable).position.jumpTo(0);
+      await tester.pump();
+
+      await tester.tap(find.text('Review bill'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text('Bill summary'), findsNothing);
+      expect(find.text('Address is required.'), findsOneWidget);
+      expect(
+        tester.state<ScrollableState>(scrollable).position.pixels,
+        greaterThan(0),
+      );
+      final toggleRect = tester.getRect(
+        find.byKey(const ValueKey('checkout-billing-toggle')),
+      );
+      expect(toggleRect.top, lessThan(800));
+      expect(toggleRect.bottom, greaterThan(0));
+
+      final blink = tester.widget<AnimatedBuilder>(
+        find.byKey(const ValueKey('checkout-billing-highlight')),
+      );
+      final controller = blink.animation as AnimationController;
+      expect(controller.isAnimating, isTrue);
+      expect(controller.duration, const Duration(milliseconds: 900));
+
+      await tester.pumpAndSettle();
+    },
+  );
 }
 
 class _FakeOrderService extends OrderService {
@@ -148,6 +253,7 @@ class _FakeAuthService extends AuthService {
   final _controller = StreamController<AuthUser?>.broadcast(sync: true);
   AuthUser? _currentUser;
   String phone = '03001234567';
+  String? address;
 
   void emit(AuthUser? user) {
     _currentUser = user;
@@ -198,6 +304,14 @@ class _FakeAuthService extends AuthService {
   @override
   Future<void> updatePhone({required String uid, required String phone}) async {
     this.phone = phone;
+  }
+
+  @override
+  Future<void> updateAddress({
+    required String uid,
+    required String address,
+  }) async {
+    this.address = address;
   }
 
   void dispose() {

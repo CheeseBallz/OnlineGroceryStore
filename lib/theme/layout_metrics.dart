@@ -11,7 +11,13 @@ const double kFloatingNavBottomGap = 10;
 /// Scrollable customer tabs keep their final content above this inset so the
 /// glass bar never covers the last item or checkout action.
 double customerNavInset(BuildContext context) {
-  return MediaQuery.paddingOf(context).bottom +
-      kFloatingNavHeight +
-      kFloatingNavBottomGap;
+  final media = MediaQuery.of(context);
+  // A Scaffold removes `padding.bottom` from its body when a
+  // bottomNavigationBar is present, but `viewPadding.bottom` still carries
+  // the device's safe-area inset. Use whichever is larger so bottom-docked
+  // customer content clears the floating nav pill by the intended margin.
+  final bottomSafeArea = media.viewPadding.bottom > media.padding.bottom
+      ? media.viewPadding.bottom
+      : media.padding.bottom;
+  return bottomSafeArea + kFloatingNavHeight + kFloatingNavBottomGap;
 }
