@@ -100,9 +100,9 @@ class _SupportScreenState extends State<SupportScreen> {
                 ),
                 SizedBox(height: 4),
                 Text(
-                  'Add items to your cart, open Checkout, enter the delivery '
-                  'and billing addresses plus the distance, review the bill, '
-                  'choose a payment method and place the order.',
+                  'Add items to your cart, open Checkout, choose your delivery '
+                  'pin on the map, review the bill, choose a payment method '
+                  'and place the order.',
                 ),
                 SizedBox(height: 12),
                 Text(
@@ -121,13 +121,14 @@ class _SupportScreenState extends State<SupportScreen> {
                 ),
                 SizedBox(height: 4),
                 Text(
-                  'A flat delivery fee of Rs. 500 applies to every order, '
-                  'regardless of distance.',
+                  'The final delivery fee is shown on your bill before you '
+                  'pay. It is calculated from the road distance between the '
+                  'store and your delivery pin.',
                 ),
                 Divider(height: 24),
                 Text(
-                  'Note: there is no discount. The delivery fee is a flat '
-                  'Rs. 500 for every order.',
+                  'Need help with an order? Submit a complaint and an admin '
+                  'will review it.',
                 ),
               ],
             ),

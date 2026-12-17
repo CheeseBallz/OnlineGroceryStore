@@ -25,6 +25,50 @@ class Validators {
     return requiredText(value, message: 'Username is required.');
   }
 
+  static String? phone(String? value) {
+    final digits = (value ?? '').replaceAll(RegExp(r'\D'), '');
+    if (digits.isEmpty) {
+      return 'Phone number is required.';
+    }
+    if (digits.length < 10 || digits.length > 15) {
+      return 'Enter a valid phone number (10-15 digits).';
+    }
+    return null;
+  }
+
+  static String? cnic(String? value) {
+    final digits = (value ?? '').replaceAll(RegExp(r'\D'), '');
+    if (digits.isEmpty) {
+      return 'CNIC is required.';
+    }
+    if (digits.length != 13) {
+      return 'CNIC must contain exactly 13 digits.';
+    }
+    return null;
+  }
+
+  static String? licenseNumber(String? value) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) {
+      return 'Driving license number is required.';
+    }
+    if (text.length < 4) {
+      return 'Enter a valid license number.';
+    }
+    return null;
+  }
+
+  static String? vehicleNumber(String? value) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) {
+      return 'Vehicle number is required.';
+    }
+    if (text.length < 3) {
+      return 'Enter a valid vehicle number.';
+    }
+    return null;
+  }
+
   static String? email(String? value) {
     final text = value?.trim() ?? '';
     if (text.isEmpty) {
@@ -149,5 +193,37 @@ class Validators {
       return 'Complaint or query cannot exceed 100 characters.';
     }
     return null;
+  }
+
+  static String? positiveDecimal(
+    String? value, {
+    String label = 'Value',
+    bool allowZero = false,
+  }) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) {
+      return '$label is required.';
+    }
+    final parsed = double.tryParse(text);
+    if (parsed == null || !parsed.isFinite) {
+      return 'Enter a valid $label.';
+    }
+    if (allowZero ? parsed < 0 : parsed <= 0) {
+      return allowZero
+          ? '$label cannot be negative.'
+          : '$label must be greater than 0.';
+    }
+    return null;
+  }
+
+  static double? parseDecimal(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return null;
+    }
+    final parsed = double.tryParse(value.trim());
+    if (parsed == null || !parsed.isFinite) {
+      return null;
+    }
+    return parsed;
   }
 }

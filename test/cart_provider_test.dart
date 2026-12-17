@@ -17,15 +17,14 @@ void main() {
     cart.dispose();
   });
 
-  test('adds a new item and calculates subtotal, fee and total', () {
+  test('adds a new item and calculates subtotal and weight', () {
     expect(cart.addItem(apple, 1), isTrue);
 
     expect(cart.itemCount, 1);
     expect(cart.items.single.product.name, 'apple');
     expect(cart.items.single.quantity, 1);
     expect(cart.subtotal, 200.0);
-    expect(cart.deliveryFee, 500.0);
-    expect(cart.total, 700.0);
+    expect(cart.totalWeightKg, 1.0);
   });
 
   test('merges a duplicate product into the existing line', () {
@@ -43,7 +42,7 @@ void main() {
 
     expect(cart.itemCount, 2);
     expect(cart.subtotal, 640.0);
-    expect(cart.total, 1140.0);
+    expect(cart.totalWeightKg, 3.06);
   });
 
   test('refuses invalid quantities and keeps the original line', () {
@@ -77,7 +76,8 @@ void main() {
     cart.clear();
 
     expect(cart.isEmpty, isTrue);
-    expect(cart.total, 500.0);
+    expect(cart.subtotal, 0.0);
+    expect(cart.totalWeightKg, 0.0);
   });
 
   test('logout clears the cart so another account cannot see it', () {

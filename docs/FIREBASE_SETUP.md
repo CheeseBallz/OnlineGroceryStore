@@ -1,18 +1,26 @@
-# Firebase Setup Guide (setup / reconfigure)
+# Firebase and ORS Setup Guide (setup / reconfigure)
 
-This project uses **Firebase Authentication (email/password)** and **Cloud Firestore**.
+This project uses **Firebase Authentication (email/password)**, **Cloud Firestore**,
+**OpenRouteService (ORS)** for road distance/reverse geocoding, and
+**OpenStreetMap** tiles in `flutter_map`.
+
 The Flutter side is already wired in `pubspec.yaml`; this guide covers the Firebase
-Console clicks, FlutterFire configuration and rules deployment.
+Console clicks, FlutterFire configuration, rules deployment, manual admin bootstrap and
+the ORS API key.
 
 > This workspace was prepared on Flutter 3.47.7 / Dart 3.13.5. Firebase packages resolved to
-> `firebase_core 5.3.0`, `firebase_auth 7.2.0`, `cloud_firestore 7.3.0`, `provider 6.1.6`.
+> `firebase_core 5.3.0`, `firebase_auth 7.2.0`, `cloud_firestore 7.3.0`, `provider 6.1.6`;
+> map/routing packages are `flutter_map 8.4.0`, `latlong2 0.10.1`, `http 1.7.0`.
 >
 > **This workspace is already connected** to Firebase project `onlicerystore-7862c`:
 > `lib/firebase_options.dart` and `android/app/google-services.json` exist, the Google
-> Services Gradle plugin is applied, and `.firebaserc` selects the project. You only need
-> to re-run `flutterfire configure` if you move the project to a different Firebase project
-> or machine. Before the demo, make sure **Email/Password** is enabled and the repository
-> rules are published (section 6).
+> Services Gradle plugin is applied, and `.firebaserc` selects the project. The current
+> `firestore.rules` were **deployed successfully to `onlicerystore-7862c` on 2026-12-17**
+> with `npx firebase-tools deploy --only firestore:rules`. You only need to re-run
+> `flutterfire configure` if you move to a different Firebase project or machine.
+>
+> Before the demo, make sure **Email/Password** is enabled, the admin role document exists
+> (section 7), and you run with `--dart-define=ORS_API_KEY=<key>` (section 8).
 
 ---
 
@@ -22,20 +30,27 @@ Console clicks, FlutterFire configuration and rules deployment.
 - Android Studio installed (for the Android SDK + emulator). If `flutter doctor` reports
   "Unable to locate Android SDK", open Android Studio once, install the SDK via
   **Settings > Languages & Frameworks > Android SDK**, then run `flutter doctor --android-licenses`.
+- A physical Android phone or emulator for the demo (the workspace used to prepare this
+  code did not have the Android SDK/Java toolchain installed).
 - A Google account for the Firebase Console.
 - **Windows only:** enable Developer Mode (Settings > System > For developers, or run
   `start ms-settings:developers` and switch it on). Flutter needs symlink support to build
   projects that contain plugins; `flutter pub add` may print
   "Building with plugins requires symlink support" until this is enabled.
-- Node.js 20+ (for the Firebase CLI) — or use `npx firebase-tools`.
+- Node.js 20+ (for `npx firebase-tools`) — the Firebase CLI can be run without a global
+  install using `npx --yes firebase-tools ...`.
+- An **OpenRouteService API key** from <https://openrouteservice.org/dev/#/signup>
+  (free tier is enough for the demo).
 
 ---
 
 ## 1. Create the Firebase project
 
+Skip this if you are using the existing `onlicerystore-7862c` project.
+
 1. Open <https://console.firebase.google.com> and click **Create a project** (or "Add project").
 2. Project name: `online-grocery-store` (any name works). Note the **project ID** Firebase
-   generates for you (e.g. `online-grocery-store-1a2b3`).
+   generates for you.
 3. Google Analytics is **not** needed; you can disable it.
 4. Wait for provisioning, then click **Continue**.
 
@@ -61,25 +76,34 @@ only, no SHA-1 fingerprint is required.
 2. **Location:** pick the region closest to you (it cannot be changed later). For example
    `asia-south1` (Mumbai) or `asia-southeast1` (Singapore).
 3. **Security rules:** choose **Start in production mode** (all client access denied until
-   we deploy our own rules in step 6).
+   we deploy our own rules in section 6).
 4. Click **Create**.
 
-You do **not** need to create collections by hand. The app creates documents in
-`users/{uid}`, `orders/{autoId}` and `complaints/{autoId}` on first write, and they appear
-in the console after that.
+You do **not** need to create collections by hand. The app creates documents in:
+
+- `users/{uid}` — customer/rider profile
+- `roles/{uid}` — admin/rider role; **only admins write this**
+- `riderRequests/{uid}` — rider application + approval/disable state
+- `products/{id}` — Firestore catalog (admin seeds/creates)
+- `orders/{id}` — customer order + rider lifecycle
+- `complaints/{id}` — support complaints
+
+The only document you must create manually is the first `roles/{adminUid}` in section 7.
+No composite indexes are required: queries avoid composite sorts and sort client-side
+after streaming.
 
 ---
 
 ## 4. Register the Android app
 
-You can do this in the console, or let `flutterfire configure` (step 5) create it for you.
-If you do it manually:
+You can do this in the console, or let `flutterfire configure` (section 5) create it for
+you. If you do it manually:
 
 1. Project overview (gear icon) > **Project settings** > **Your apps** > Android icon.
 2. **Android package name:** `com.example.onlinegrocerystore`
    (must match `applicationId` in `android/app/build.gradle.kts`).
-3. App nickname: `Online Grocery Store` (optional). **Debug signing certificate SHA-1:** leave
-   empty (only needed for Google/phone sign-in).
+3. App nickname: `Online Grocery Store` (optional). **Debug signing certificate SHA-1:**
+   leave empty (only needed for Google/phone sign-in).
 4. Click **Register app**. You can skip downloading `google-services.json` and skip the SDK
    instructions — `flutterfire configure` handles the file/Gradle wiring.
 
@@ -87,7 +111,7 @@ If you do it manually:
 
 ## 5. Install the CLIs and run `flutterfire configure`
 
-Run these in a terminal (PowerShell or cmd):
+Only needed for a new project or machine. Run these in a terminal (PowerShell or cmd):
 
 ```powershell
 npm install -g firebase-tools
@@ -108,10 +132,10 @@ flutterfire configure
 
 Answer the prompts:
 
-1. **Select a Firebase project:** pick the project you created.
+1. **Select a Firebase project:** pick your project.
 2. **Select platforms:** select **android** only (space toggles, Enter confirms).
-3. **Android app:** if you registered the app in step 4, the CLI reuses it. Otherwise let it
-   create a new Android app; accept the detected package name
+3. **Android app:** if you registered the app in section 4, the CLI reuses it. Otherwise
+   let it create a new Android app; accept the detected package name
    `com.example.onlinegrocerystore`.
 4. Accept the default output file `lib/firebase_options.dart`.
 
@@ -142,13 +166,15 @@ This project uses Kotlin DSL Gradle files. Check/add:
 outdated you may use a newer one from the
 [Google Services plugin release notes](https://developers.google.com/android/guides/google-services-plugin).
 
-> **Note about `firebase_options.dart`:** the finished `lib/main.dart` imports this file and
-> calls `Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform)`. Running
-> `flutterfire configure` overwrites it with your real project values. If you use a different
-> Firebase project, re-run the command and replace `android/app/google-services.json` too.
+> **Note about `firebase_options.dart`:** `lib/main.dart` imports this file and calls
+> `Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform)`. Running
+> `flutterfire configure` overwrites it with your real project values. If you use a
+> different Firebase project, re-run the command and replace
+> `android/app/google-services.json` too.
 
-Re-run `flutterfire configure` whenever you add another Firebase product or platform. It is
-safe to run again and overwrites `lib/firebase_options.dart` with the same project's values.
+Re-run `flutterfire configure` whenever you add another Firebase product or platform. It
+is safe to run again and overwrites `lib/firebase_options.dart` with the same project's
+values.
 
 ---
 
@@ -156,50 +182,65 @@ safe to run again and overwrites `lib/firebase_options.dart` with the same proje
 
 The repository already contains:
 
-- `firestore.rules` — the rules (owner-only profiles, create-only locked orders, write-only
-  complaints, deny everything else).
+- `firestore.rules` — multi-role rules (profiles, roles, rider applications, products,
+  order lifecycle, complaints, deny everything else).
 - `firebase.json` — tells the Firebase CLI where the rules file is.
+- `.firebaserc` — default project `onlicerystore-7862c`.
+
+The current rules are already deployed to `onlicerystore-7862c`. After any edit, redeploy
+them.
 
 ### Option A — Firebase CLI (recommended)
 
 ```powershell
-# This workspace already has .firebaserc with the default alias set to
-# onlicerystore-7862c. For a different project, first run:
-#   firebase use --add
-
-firebase deploy --only firestore
-
-# (equivalent, rules only)
-firebase deploy --only firestore:rules
+# Uses .firebaserc; this workspace has npx firebase-tools available and logged in.
+npx --yes firebase-tools deploy --only firestore:rules --project onlicerystore-7862c
 ```
 
-Expected output ends with `✔  Deploy complete!`. If `.firebaserc` is missing, `firebase
-use --add` creates it. Do **not** run `firebase init firestore` unless you want to recreate
-files; if you do, keep the existing `firestore.rules` when prompted.
+Expected output includes:
 
-If you prefer not to use `firebase use --add`:
-
-```powershell
-firebase deploy --only firestore --project <your-project-id>
+```text
+cloud.firestore: rules file firestore.rules compiled successfully
+firestore: released rules firestore.rules to cloud.firestore
++ Deploy complete!
 ```
+
+If you are deploying to a different project, replace the project ID or run
+`npx firebase-tools use --add` first. Do **not** run `firebase init firestore` unless you
+want to recreate files; if you do, keep the existing `firestore.rules` when prompted.
 
 ### Option B — Firebase Console
 
 1. **Firestore Database > Rules** tab.
 2. Replace the whole editor content with the content of `firestore.rules`.
-3. Click **Publish**.
+3. Click **Publish** and wait for "Rules published".
 
 ### Rules summary (what they enforce)
 
 | Path | Create | Read | Update | Delete |
 |---|---|---|---|---|
-| `users/{uid}` | owner only | owner only | owner only | never |
-| `orders/{id}` | owner only, `status == 'locked'` and `uid` must equal caller's uid | owner only | never | never |
-| `complaints/{id}` | owner only, `text` string of 1..100 chars and `uid` must equal caller's uid | never | never | never |
+| `users/{uid}` | owner only | owner or admin | owner or admin | never |
+| `roles/{uid}` | admin only | owner or admin | admin only | admin only |
+| `riderRequests/{uid}` | owner only, `status == 'pending'` + required string fields | owner or admin | admin, or owner only when `rejected → pending` | admin only |
+| `products/{id}` | admin only | signed-in and `active == true`, or admin (all) | admin only | admin only |
+| `orders/{id}` | signed-in owner, `status == 'pending'`, `riderId == null`, valid numeric/list fields | owner, admin, or rider when `pending` or `riderId == caller` | admin, or assigned rider claim/return/deliver transitions only | never |
+| `complaints/{id}` | signed-in owner, `uid == caller`, text 1..100 chars, `resolved == false` | admin only | admin only | never |
 | anything else | never | never | never | never |
 
 "Owner only" always means `request.auth != null && request.auth.uid == <uid>`; there are
-no blanket `request.auth != null` rules.
+no blanket `request.auth != null` writes. Role checks read `roles/{uid}` and require
+`role` + `active == true`.
+
+Rider order transitions allowed by rules:
+
+- **Claim:** `pending` with `riderId == null` → `assigned` with `riderId == caller`; caller
+  must not be in `blockedRiderIds`; only fields `status`, `riderId`, `riderName`,
+  `assignedAt`, `updatedAt` may change.
+- **Return:** `assigned` to caller → `pending`, `riderId == null`; only fields `status`,
+  `riderId`, `riderName`, `assignedAt`, `deliveryAttempts`, `blockedRiderIds`, `updatedAt`
+  may change.
+- **Deliver:** `assigned` to caller → `delivered`; only fields `status`, `deliveredAt`,
+  `updatedAt` may change.
 
 ### Quick rules check in the Console
 
@@ -207,53 +248,156 @@ Firestore Database > **Rules** > **Rules Playground**:
 
 - `get` `orders/test` as an unauthenticated user → **Denied**.
 - `get` `users/someone-else` authenticated as your uid → **Denied**.
-- `create` `complaints/c1` authenticated, with `uid` = your uid and `text` = 101 chars →
-  **Denied**.
-- `update` or `delete` `orders/anything` authenticated → **Denied**.
+- `get` `products/test` unauthenticated → **Denied**; authenticated with `active: true` →
+  **Allowed**; authenticated with `active: false` → **Denied** unless admin.
+- `create` `complaints/c1` authenticated, `uid` = your uid, `text` = 101 chars → **Denied**.
+- `create` `orders/o1` authenticated with `status: "assigned"` or `riderId` set → **Denied**.
+- `update` `orders/anything` as a non-admin/non-rider → **Denied**.
+- `write` `roles/anyone` as a non-admin → **Denied**; as an admin → **Allowed**.
+- `update` `riderRequests/uid` as the owner when existing status is `approved` → **Denied**.
 
 ---
 
-## 7. Pre-flight checklist before running the app
+## 7. Admin bootstrap (required once)
+
+Admin is intentionally **predefined only**; normal signup and rider signup never create an
+admin role, and the app has no admin signup screen.
+
+1. Firebase Console → **Authentication → Users → Add user**.
+2. Enter the admin email and a strong password; click **Add user**.
+3. Copy the new user's **UID** (User UID column).
+4. Firebase Console → **Firestore Database** → **Start collection**:
+   - Collection ID: `roles`
+   - Document ID: paste the admin UID
+   - Fields:
+     - `role` (string): `admin`
+     - `active` (boolean): `true`
+5. Save. The admin signs in through the normal login screen; `AuthGate` reads
+   `roles/{uid}` and shows the admin panel. If the admin is already signed in when the
+   document is created, the live snapshot switches to the admin panel without a restart.
+
+If `roles/{adminUid}` is missing or `active` is not `true`, that account is treated as a
+normal customer. The app never grants admin from signup.
+
+### Seed the catalog
+
+1. Sign in as admin → **Products**.
+2. If the catalog is empty, tap **Seed starter catalog** to write the 20 products from
+   `lib/data/catalog.dart` to Firestore `products`.
+3. Edit `name`, `price`, `unit`, `category`, hidden `weightKg` or toggle active to hide a
+   product (soft delete). There are no stock counts.
+4. Products are readable only by signed-in users, so the customer catalog stream starts
+   after login.
+
+---
+
+## 8. ORS API key and map routing
+
+Map routing uses OpenRouteService:
+
+- Reverse geocoding: `GET https://api.openrouteservice.org/geocode/reverse`
+- Driving route: `GET https://api.openrouteservice.org/v2/directions/driving-car`
+
+The fixed store coordinates are in `lib/config/app_config.dart`:
+
+```text
+Store latitude  = 33.713806
+Store longitude = 73.024694
+(33°42'49.7"N, 73°01'28.9"E)
+```
+
+The key is **not stored in source or committed**. Pass it at build/run time:
+
+```powershell
+flutter run -d <device-id> --dart-define=ORS_API_KEY=<your-ors-key>
+```
+
+Android Studio: add `--dart-define=ORS_API_KEY=<your-ors-key>` to the run configuration's
+**Additional run args**. Release builds need the same define at build time.
+
+Behavior when the key or network is missing:
+
+- The OpenStreetMap pin picker still opens (tiles use the Internet).
+- Tapping **Use this location** calls reverse geocode first, then directions.
+- Any failure shows a friendly message plus **Retry**; the pin picker does not return a
+  location, so checkout remains blocked and no fee is guessed.
+- After a successful confirmation, the reverse-geocoded address prefills the editable
+  delivery address and the ORS driving distance is used for the distance fee tier.
+
+Security notes:
+
+- `--dart-define` embeds the key in the client binary. Rotate the key after the demo and
+  restrict it in the ORS dashboard.
+- Never commit the key in source, docs, screenshots or Git history.
+- OpenStreetMap's public tile server is used for the demo; follow its usage policy or use
+  a commercial tile provider for production.
+
+---
+
+## 9. Pre-flight checklist before running the app
 
 - [ ] Authentication > Sign-in method shows **Email/Password: Enabled**.
-- [ ] Firestore Database exists and shows your deployed rules (not "production mode" default
-      rules, which deny everything).
+- [ ] Firestore Database exists and the current `firestore.rules` are published (deployed
+      2026-12-17 for `onlicerystore-7862c`).
+- [ ] `roles/{adminUid}` exists with `role: "admin"`, `active: true` for the admin account.
 - [ ] `lib/firebase_options.dart` exists with your real project values
       (`projectId`, `apiKey`, `appId` not blank / not `YOUR_...`).
 - [ ] `android/app/google-services.json` exists.
 - [ ] `flutter doctor` shows Android toolchain OK and `flutter devices` lists an emulator
-      or phone.
-- [ ] `flutter pub get`, `flutter analyze` and `flutter test` are clean (49 tests).
+      or physical phone.
+- [ ] `flutter pub get`, `flutter analyze` and `flutter test` are clean (**63 tests**).
+- [ ] ORS API key is ready and passed with `--dart-define=ORS_API_KEY=...`.
+- [ ] Starter catalog seeded by admin (or products added manually in `products`).
+- [ ] Windows Developer Mode enabled if building with plugins on Windows.
 
 ---
 
-## 8. Security notes and limitations
+## 10. Security notes and limitations
 
-- **Totals are computed on the client.** The order document stores subtotal, flat delivery
-  fee, total, etc. computed by `PricingService`. Rules verify ownership and the `"locked"`
-  status, but they cannot verify that the prices/totals are correct. A real store would
-  recompute totals in a trusted backend (Cloud Functions) — explicitly out of scope for
-  CS-281 (documented in the README).
+- **Totals are computed on the client.** `PricingService` computes the distance tier
+  (Rs. 100/200/300), hidden weight surcharge (Rs. 0/50/100), hidden distinct-line surcharge
+  (Rs. 0/25/50), subtotal and total. Rules enforce ownership, roles, statuses and allowed
+  transition fields, but they do **not** verify the fee arithmetic. A production system
+  would recompute totals in a trusted backend (Cloud Functions/server), which is
+  explicitly out of scope for this course project (no paid plan).
 - **No card data ever reaches Firebase.** Only `paymentMethod` (`"cod"` or `"card"`) is
   stored. Card number, PIN and CVV live only in memory in the payment form, are validated
   and discarded.
-- **Complaints are write-only for clients.** No screen reads complaints; staff would use the
-  Firebase Console / Admin SDK.
-- `google-services.json` and `firebase_options.dart` contain non-secret project identifiers.
-  Do not commit real service-account keys (none are created by this guide).
+- **Hidden weight is UI-level.** Customers do not see `weightKg` or the surcharge
+  breakdown in the app, but authenticated clients can read product documents containing
+  `weightKg`. True secrecy would require server-side separation.
+- **Roles are admin-write-only.** `roles/{uid}` is readable by the owner and admins, and
+  only an admin can write it. The first admin document is created manually in the Console
+  because no client may grant itself admin.
+- **Rider order transitions are enforced twice.** `FirestoreOrderService` uses
+  transactions and `firestore.rules` checks the same claim/return/deliver transitions and
+  `blockedRiderIds`.
+- **No Cloud Functions.** The project does not require a paid Firebase plan.
+- **Old v1 orders.** Orders created by the earlier version may have `status: "locked"`;
+  they are not migrated. New orders use `pending/assigned/delivered/cancelled`.
+- `google-services.json` and `firebase_options.dart` contain non-secret project
+  identifiers. Do not commit real service-account keys (none are created by this guide).
 
 ---
 
-## 9. Troubleshooting
+## 11. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `Building with plugins requires symlink support` | Enable Windows Developer Mode (see section 0) and re-run `flutter pub get`. |
-| `firebase : command not found` | npm global bin is not on PATH; reopen the terminal or use `npx firebase-tools ...`. |
+| `Building with plugins requires symlink support` | Enable Windows Developer Mode (section 0) and re-run `flutter pub get`. |
+| `firebase : command not found` | Use `npx --yes firebase-tools ...` or add npm global bin to PATH and reopen the terminal. |
 | `flutterfire : command not found` | Add `%LOCALAPPDATA%\Pub\Cache\bin` to PATH, reopen terminal. |
 | `dart` resolves to a non-Flutter SDK | Put Flutter's `bin` folder first in PATH, or use `flutter pub global ...`. |
 | `[core/no-app] No Firebase App '[DEFAULT]' has been created` | `Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform)` was not awaited in `main()` or `firebase_options.dart` still holds placeholder values. |
 | `[firebase_auth/configuration-not-found]` | Email/Password provider is not enabled in Authentication > Sign-in method. |
-| `[cloud_firestore/permission-denied]` | Rules not deployed (step 6) or the document's `uid` does not match the signed-in user. |
-| `[cloud_firestore/unavailable]` / timeout | Device has no internet or Firestore database was not created (step 3). |
-| Gradle build fails after adding Firebase | Run `flutter clean`, then `flutter pub get`, and confirm `google-services.json` exists and the Google Services plugin is applied (step 5). |
+| `[cloud_firestore/permission-denied]` on products | Product reads require a signed-in user; check Email/Password login and that `products` docs have `active: true` for customers. |
+| `[cloud_firestore/permission-denied]` on admin actions | `roles/{adminUid}` missing or `active` not `true`; or old rules still deployed (redeploy section 6). |
+| Admin signs in but sees customer menu | Create/verify `roles/{uid}` with `role: "admin"`, `active: true`; the app watches it live. |
+| Rider sees pending forever | Admin must approve the application; check `riderRequests/{uid}.status == "approved"` and `roles/{uid}` exists with `role: "rider"`, `active: true`. |
+| Rider app shows Account disabled | `roles/{uid}.active` or `riderRequests/{uid}.active` is `false`; admin can re-enable in Approved riders. |
+| `[cloud_firestore/permission-denied]` when rider claims/returns | Order is no longer pending/assigned to that rider, rider is blocked, or rules were not redeployed. |
+| `[cloud_firestore/unavailable]` / timeout | Device has no internet or Firestore database was not created (section 3). |
+| Map picker shows "Map routing is not configured" | Run with `--dart-define=ORS_API_KEY=<key>`; rebuild after changing defines. |
+| Map routing says check connection / retry | Device offline, ORS key invalid/rate-limited, or ORS unreachable; tap Retry. Checkout stays blocked until resolved. |
+| Map tiles blank but routing works | OpenStreetMap tile host unreachable; check internet/firewall. |
+| Gradle build fails after adding Firebase | Run `flutter clean`, then `flutter pub get`, and confirm `google-services.json` exists and the Google Services plugin is applied (section 5). |

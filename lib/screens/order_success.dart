@@ -54,9 +54,9 @@ class OrderSuccessScreen extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             Text(
-              'Order is now LOCKED',
+              'Status: Pending - waiting for a rider',
               textAlign: TextAlign.center,
-              style: TextStyle(color: theme.colorScheme.error),
+              style: TextStyle(color: theme.colorScheme.primary),
             ),
             const Divider(height: 32),
             Text('Items', style: theme.textTheme.titleMedium),
@@ -77,7 +77,7 @@ class OrderSuccessScreen extends StatelessWidget {
             const SizedBox(height: 4),
             _summaryRow(
               context,
-              'Delivery fee (flat)',
+              'Delivery fee',
               placedOrder.deliveryFee,
             ),
             const SizedBox(height: 4),
@@ -90,6 +90,12 @@ class OrderSuccessScreen extends StatelessWidget {
               textValue: placedOrder.paymentMethod == 'cod'
                   ? 'Cash on Delivery'
                   : 'Card (simulated)',
+            ),
+            _summaryRow(
+              context,
+              'Phone',
+              null,
+              textValue: placedOrder.customerPhone,
             ),
             _summaryRow(
               context,

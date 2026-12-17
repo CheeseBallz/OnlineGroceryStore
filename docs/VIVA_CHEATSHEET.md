@@ -2,176 +2,344 @@
 
 ## 60-second project pitch
 
-> “Online Grocery Store is an Android Flutter port of the CS-281 C++ console
-> project. It has four modules: Account, Cart, Billing/Support and Shipment.
-> State is managed with Provider and `ChangeNotifier`. Firebase Authentication
-> handles email/password login, and Cloud Firestore stores profiles, locked
-> orders and complaints. Prices come from one pure-Dart `PricingService`:
-> subtotal plus a flat Rs. 500 delivery fee, with no loyalty points and no
-> discount. Checkout is three steps, card data is never stored, and the order is
-> saved once as a locked document with a `TRK####` tracking ID and a server
-> timestamp. The code is analyzer-clean and has 49 tests (48 unit tests plus a
-> widget checkout flow) using fake services/Firestore.”
+> “Online Grocery Store is a three-role Android Flutter app built from the CS-281
+> C++ console project. Customers sign up normally, browse a live Firestore catalog,
+> choose a delivery pin on an OpenStreetMap map, and checkout with COD or simulated
+> card. Admins are predefined in the Firebase Console and manage products, rider
+> applications, approved riders, all orders and complaints. Riders self-sign up from
+> the login screen, wait for admin approval, atomically claim pending orders, deliver
+> them, or return them with a reason that blocks that rider from reaccepting.
+>
+> State uses Provider and `ChangeNotifier`. Firebase Authentication handles
+> email/password login and Cloud Firestore stores profiles, roles, rider requests,
+> products, orders and complaints. One pure-Dart `PricingService` computes the bill:
+> ORS road-distance tier (Rs. 100/200/300) plus hidden weight surcharge
+> (Rs. 0/50/100) plus hidden distinct-line surcharge (Rs. 0/25/50). Customers see only
+> the final delivery fee. Firestore rules enforce roles, ownership and rider
+> claim/return/deliver transitions without Cloud Functions or a paid plan. The code
+> is analyzer-clean and has 63 passing tests using fakes.”
 
-## Two-minute demo path
+## Three-minute demo path
 
-1. **Sign up** → show `users/{uid}` in Firestore.
-2. **Wrong password twice** → show attempts left; third failure → 30 s cooldown.
-3. **Forgot password** → show the generic “if an account exists” message.
-4. **Change password** → wrong old password rejected; correct old password works.
-5. **Search “  APP ”** → finds `apple` case-insensitively; search gibberish →
-   “Item not found”.
-6. **Add apple twice** → “Already in cart … Add more?” → one merged cart line.
-7. **Cart** → tap line → confirmation → remove.
-8. **Checkout** → addresses + distance → bill summary (flat Rs. 500) → choose
-   COD or Card. Point out that no payment method is selected by default.
-9. **Place order** → `TRK####`, “Order is now LOCKED”, cart empty, Back does not
-   return to checkout; show the order document in Firestore.
-10. **Support** → submit complaint (show `complaints` document), open FAQ, tap a
-    rating star (thank-you only, nothing stored).
+### Customer
+
+1. **Sign up** → show `users/{uid}` in Firestore (no `roles` document created).
+2. **Wrong password twice** → attempts left; third failure → 30 s cooldown.
+3. **Forgot password** → generic “if an account exists” message.
+4. **Profile** → add phone; note it can be added later but is required before checkout.
+5. **Search “  APP ”** → finds `apple` case-insensitively; gibberish → “Item not found”.
+6. **Add apple twice** → “Already in cart … Add more?” → one merged line. Remove one line
+   with confirmation.
+7. **Checkout** → phone + delivery map pin → ORS confirms address and road distance →
+   edit address if needed → billing same-as-delivery checked/unchecked → bill (final
+   delivery fee only) → choose COD or Card (no default) → place order.
+8. **Success** → `TRK####`, Pending, cart empty, Back does not return to checkout; show
+   the `orders/{id}` document in Firestore (no card/PIN/CVV fields).
+9. **My Orders** → live list and live detail; status updates as rider/admin acts; rider
+   name visible, rider phone absent.
+10. **Support** → submit complaint (show `complaints` document), open FAQ, tap rating
+    (thank-you only, nothing stored).
+
+### Admin
+
+1. Sign in with the predefined admin account → admin panel (because
+   `roles/{adminUid}` has `role: "admin"`, `active: true`).
+2. **Products** → seed starter catalog if empty → edit price/unit/category/hidden
+   `weightKg` → toggle active to hide a product (soft delete, no stock counts).
+3. **Rider applications** → show a pending rider → approve; or reject and later see the
+   rider reapply.
+4. **Approved riders** → disable/enable a rider, send password-reset email.
+5. **Orders** → view all orders, assign/reassign an active approved rider, unassign,
+   cancel a pending/assigned order.
+6. **Complaints** → filter unresolved only and mark resolved.
+
+### Rider
+
+1. From login screen tap rider signup → name, email, phone, password, CNIC, license,
+   vehicle number (no photo) → pending screen.
+2. Admin approves → rider app switches to rider panel live without logout.
+3. **Available** → full order details → Accept → order becomes assigned; a second rider
+   cannot claim it.
+4. **Unable to deliver** → reason required → order returns to pending, attempt logged,
+   rider blocked from seeing/reaccepting it; another rider can accept.
+5. **Mark delivered** → customer sees Delivered; admin sees closed order.
+6. Admin disables rider → rider sees Account disabled live.
 
 ## Architecture questions
 
 ### Why Provider?
 
-The app has shared state used by several screens: the auth session, the cart and
-checkout. `ChangeNotifier` + `Provider` is the approach taught in the course,
-avoids prop-drilling, and is lighter than a full framework. The providers expose
-immutable getters and action methods; screens use `watch` to rebuild and `read`
-for callbacks.
+Shared state spans screens: auth/role session, live catalog, cart and checkout.
+`ChangeNotifier` + `Provider` is the course approach, avoids prop-drilling, and is
+lighter than a full framework. Screens use `watch` to rebuild and `read` for callbacks.
+Services are injected through constructors.
 
 ### What is `ChangeNotifierProxyProvider` used for?
 
-It lets `CartProvider` and `CheckoutProvider` react to `AuthProvider`:
+It lets `CatalogProvider`, `CartProvider` and `CheckoutProvider` react to `AuthProvider`:
 
-- when a user logs in/out or changes account, the proxy’s `update` runs;
-- the provider clears its state on logout/account switch, so the next user never
-  sees the previous user’s cart or checkout data.
+- `CatalogProvider` starts the Firestore active-product stream only after a user exists
+  (product reads require authentication) and cancels it on logout.
+- `CartProvider` and `CheckoutProvider` reset on logout/account switch so the next user
+  never sees the previous user's cart or checkout data.
 
-Both proxy providers receive their services through their constructors.
+All proxy providers receive their services through constructors and do not import
+Firebase.
 
-### Why abstract `AuthService`, `OrderService` and `ComplaintService`?
+### Why abstract the services?
 
-Dependency inversion. Providers depend on interfaces, not Firebase. Unit tests
-inject fakes (`FakeAuthService`, `FakeOrderService`), and production passes
-`FirebaseAuthService` / `FirestoreOrderService` / `FirestoreComplaintService`.
-This also keeps all Firebase-specific error mapping in the service layer.
+Dependency inversion and testability. Providers/screens depend on interfaces
+(`AuthService`, `RoleService`, `CatalogService`, `OrderService`, `ComplaintService`,
+`RouteService`), while production passes `FirebaseAuthService`,
+`FirestoreRoleService`, `FirestoreCatalogService`, `FirestoreOrderService`,
+`FirestoreComplaintService`, `OrsRouteService`. Tests inject fakes and never touch real
+Firebase. Firebase/HTTP error mapping lives in the service layer.
 
 ### Do notifiers import Firebase?
 
-No. `AuthProvider`, `CartProvider` and `CheckoutProvider` import only Flutter
-foundation, models and service interfaces. Firebase imports are confined to
-`main.dart`, the Firebase service implementations, and model `fromMap` helpers
-that parse Firestore `Timestamp`s.
+No. `AuthProvider`, `CatalogProvider`, `CartProvider`, `CheckoutProvider` import Flutter
+foundation, models and service interfaces. Firebase imports are in `main.dart`, service
+implementations, and model `fromMap` helpers that parse Firestore `Timestamp`s.
 
 ### How does `AuthGate` work?
 
-`AuthGate` watches `AuthProvider.status`:
+`AuthGate` watches `AuthProvider`:
 
-- `loading` → spinner (initial stream state)
-- `authenticated` → account menu
+- `loading` → spinner (initial auth stream or waiting for role/access resolution)
 - `unauthenticated` → login screen
+- `authenticated` + `access == null` → spinner (prevents flashing the wrong role shell)
+- `access.isDisabled` → disabled screen
+- `access.isAdmin` → admin panel
+- `access.isPendingRider` → pending rider screen
+- `access.isRejectedRider` → rejected/reapply screen
+- `access.isRider` → rider panel
+- otherwise → customer account menu
 
-`AuthProvider` subscribes to `authStateChanges` exactly once in its constructor,
-not in `build`.
+`AuthProvider` subscribes to `authStateChanges` exactly once in its constructor, then
+subscribes to `RoleService.watchAccess(uid)` when signed in so approval, rejection,
+disabling and reapply update the UI live.
 
 ### Why is `PricingService` pure Dart?
 
-It is the single source of truth for line totals, subtotal, the flat fee and the
-final total. The cart screen, checkout bill and saved order all call it, so the
-displayed total and stored total cannot diverge. Keeping it free of Flutter and
-Firebase makes it fast and easy to unit-test.
+It is the single source of truth for line totals, subtotal, total weight, distinct lines,
+distance/weight/item surcharges, delivery fee and final total. Cart, checkout bill and
+saved order all call it, so displayed and stored totals cannot diverge. No Flutter or
+Firebase imports make it fast and easy to unit-test.
 
 ### How is the C++ flow mapped to screens?
 
-| C++ module | Flutter flow |
+| Module | Flutter flow |
 |---|---|
-| Account | login/signup/recover/change/profile/logout |
+| Account | login/signup/recover/change/profile/logout + rider signup/status |
 | Cart | store menu → search/menu → add dialog → cart → remove |
-| Billing/Support | checkout bill/payment + support screen |
-| Shipment | addresses/distance → locked order → success screen |
+| Billing/Support | three-step checkout bill/payment + support screen |
+| Shipment | map pin + ORS address/distance → billing → pending order → My Orders live status |
+| Admin | products, rider applications, approved riders, orders, complaints |
+| Rider | available orders, atomic claim, deliver, return with reason, history |
 
-### Why are routes named?
+### Why named routes?
 
-`AppRoutes.onGenerateRoute` centralizes navigation. Named routes make the
-checkout/order-success flow explicit and keep screen code independent of
-constructor wiring. The home route is `AuthGate`; other screens are pushed.
+`AppRoutes.onGenerateRoute` centralizes pushed routes; `AuthGate` is the home route.
+Named routes keep checkout/order-success navigation explicit and screens independent of
+constructor wiring.
 
 ## Security and authentication questions
 
 ### How does the three-attempt cooldown work?
 
-`AuthProvider` increments `failedAttempts` after each failed sign-in. On the
-third failure it sets a 30-second cooldown, starts a periodic timer and rejects
-further login calls while the cooldown is active. The screen shows the remaining
-seconds and disables the Login button. A successful login or cooldown expiry
-resets the counter. The durations are constructor-injectable so tests use
-milliseconds instead of waiting 30 seconds.
+`AuthProvider` counts failed sign-ins. On the third failure it starts a 30-second
+cooldown with a periodic timer and rejects further login calls until it expires. Login
+is disabled and shows remaining seconds. Success or expiry resets the counter. Durations
+are constructor-injectable so tests use milliseconds.
 
 ### Why is the cooldown client-side?
 
-It is a UX measure, not a security boundary. A user could restart the app and
-lose local cooldown state; Firebase also has its own server-side throttling. A
-production system would enforce per-account/IP throttling on a trusted backend.
+It is UX, not a security boundary. Restarting the app clears local state; Firebase also
+applies server-side throttling. Production would enforce per-account/IP limits on a
+trusted backend.
 
 ### How does password recovery avoid email enumeration?
 
-The app validates the email format, calls Firebase, and then always shows:
-
-> “If an account exists for this email, a reset link has been sent.”
-
-If Firebase returns `user-not-found` (possible when email-enumeration protection
-is off), `AuthProvider` treats it as success and shows the same message. The app
-never reads, displays or retrieves the existing password.
+The app validates email format, calls Firebase, and always shows: “If an account exists
+for this email, a reset link has been sent.” `user-not-found` (when enumeration
+protection is off) is treated as success. Existing passwords are never read or shown.
 
 ### How does change password work?
 
-1. The user enters the old password and the new password twice.
-2. `FirebaseAuthService` builds an `EmailAuthProvider.credential` from the
-   current email and old password.
-3. It calls `reauthenticateWithCredential` before `updatePassword`.
-4. Wrong old password and `requires-recent-login` are mapped to friendly
-   messages.
-5. The new password must follow the same ≥6 chars / digit / special rule.
+Enter old password and new password twice → `FirebaseAuthService` builds an
+`EmailAuthProvider.credential` → `reauthenticateWithCredential` → `updatePassword`.
+Wrong old password and `requires-recent-login` map to friendly messages. New password
+uses the same ≥6 chars / digit / special-character rule.
 
-### What happens if the profile write fails during sign-up?
+### What happens if the profile write fails during signup?
 
-The Auth user is created first, then `users/{uid}` is written. If that Firestore
-write fails, the service deletes the newly created Auth user and reports a
-generic failure, so the email is not left attached to a half-created account.
-The known caveat is that the rollback delete itself could fail on a network
-error.
+Auth user is created first, then `users/{uid}` (and for riders, `riderRequests/{uid}`)
+is written. If the Firestore write fails, the service deletes the newly created Auth
+user; if rollback delete also fails, it signs the user out. Known caveat: rollback
+depends on network/auth state.
 
-### What do the Firestore rules enforce?
+### How is admin access controlled?
 
-- Profiles: authenticated owner only; no client delete.
-- Orders: create only for the signed-in user with `status == 'locked'`;
-  owner-only read; **no update/delete**.
-- Complaints: create only for the signed-in user with text of 1–100 chars;
-  clients cannot read them.
+Admin is predefined only. Create the Auth user in the Firebase Console, then create
+`roles/{uid}` with `role: "admin"`, `active: true`. Normal signup and rider signup never
+write `roles`. Rules make `roles/{uid}` readable by the owner/admin and writable **only
+by an admin**, so no client can self-promote.
+
+### How does rider signup and approval work?
+
+Rider signup writes `users/{uid}` and `riderRequests/{uid}` with `status: "pending"` and
+required fields, and no `roles/{uid}`. `AuthProvider` sees a pending application and
+shows the pending screen. Admin approval writes `roles/{uid}`
+(`role: "rider"`, `active: true`) and updates the request to `approved` in a batch; the
+live `watchAccess` stream switches the rider to the rider panel without logout. A
+rejected rider can edit and reapply; rules allow only `rejected → pending` owner
+updates. Approved riders cannot edit CNIC/license/vehicle and rules deny those updates.
+
+### How are disabled riders handled?
+
+`RoleService.setRiderActive` updates both `roles/{uid}.active` and
+`riderRequests/{uid}.active` in a batch. `resolveAccess`/`watchAccess` reports
+`isDisabled` when a role or approved request has `active == false`, and `AuthGate` shows
+the disabled screen live. Rules also require `active == true` in `isAdmin()`/`isRider()`,
+so disabled accounts cannot perform role actions.
+
+### What do Firestore rules enforce?
+
+- `users/{uid}`: owner or admin read; owner create/update; admin update; delete denied.
+- `roles/{uid}`: owner or admin read; admin-only writes; owner cannot self-promote.
+- `riderRequests/{uid}`: owner/admin read; owner create as `pending` with required string
+  fields; owner update only `rejected → pending`; admin approve/reject/disable/delete.
+- `products/{id}`: signed-in read of active products; admin reads all; admin-only writes.
+- `orders/{id}`: signed-in owner create as `pending` with `riderId == null` and numeric/
+  list fields; read by owner, admin, or rider when order is pending or assigned to that
+  rider; update by admin, or rider only for claim/return/deliver transitions with only
+  the allowed changed keys; delete denied.
+- `complaints/{id}`: signed-in owner create with text 1–100 chars and `resolved == false`;
+  admin read/update; delete denied.
 - Everything else denied.
 
-## Order / checkout questions
+### Can rules prevent a malicious client from sending a wrong total?
 
-### Why is the order status `locked`?
+No. Rules verify ownership, roles, statuses, allowed transitions and field shapes, but
+cannot recompute the delivery-fee arithmetic. Totals are client-side by design (no Cloud
+Functions/paid plan). A production system would recompute the bill in a trusted backend.
+This is a documented limitation.
 
-It is the required shipment state and makes the order immutable from the client:
-the app writes `locked` once, and the rules deny all client updates/deletes. The
-success screen explicitly says “Order is now LOCKED”. The Firebase Admin SDK
-could still change it, as expected for trusted staff tooling.
+### Is hidden weight truly secret?
+
+No. `weightKg` is hidden from customer UI and the surcharge breakdown is not shown, but
+authenticated clients can read product documents containing `weightKg`. True secrecy
+would need server-side separation. It is a UI/requirement distinction, not encryption.
+
+## Pricing and ORS questions
+
+### What is the delivery fee formula?
+
+```
+distanceFee     = 100 (<=5 km) | 200 (<=10 km) | 300 (>10 km)
+weightSurcharge = 0 (<=5 kg) | 50 (<=10 kg) | 100 (>10 kg)
+itemSurcharge   = 0 (<=2 lines) | 25 (<=5 lines) | 50 (>5 lines)
+deliveryFee     = distanceFee + weightSurcharge + itemSurcharge
+total           = round2(subtotal + deliveryFee)
+```
+
+- Distance is ORS **driving** road distance from fixed store `33.713806, 73.024694`.
+- Weight = Σ(`product.weightKg` × quantity); `weightKg` is per-unit hidden shipping
+  weight, admin-editable.
+- Distinct lines = number of cart lines after duplicate merge (not total quantity).
+- Customer sees only the final delivery fee, not the breakdown or weights.
+- Loyalty points and discounts remain removed; flat Rs. 500 is superseded.
+
+### Why `flutter_map` + ORS?
+
+`flutter_map` displays OpenStreetMap tiles and lets the customer tap a pin without
+needing a paid Google Maps key. ORS provides two free-tier REST calls:
+`/geocode/reverse` (pin → editable address label) and `/v2/directions/driving-car`
+(store → pin road distance/duration). `OrsRouteService` parses GeoJSON
+`features[0].properties.summary.distance` (meters → km) and `features[0].properties.label`.
+
+### What happens when routing fails?
+
+`MapPickerScreen` calls `resolveDestination` when the user confirms the pin. Any
+timeout, network error, non-200 status, missing key or malformed response throws
+`RouteFailure`, shows a friendly message with **Retry**, and does not return a location.
+Checkout stays blocked and no fee is guessed. A missing `ORS_API_KEY` shows a
+configuration error.
+
+### Where is the ORS key stored?
+
+Not in source or Git. It is read from `String.fromEnvironment('ORS_API_KEY')` via
+`AppConfig` and passed at run time:
+
+```powershell
+flutter run -d <device-id> --dart-define=ORS_API_KEY=<key>
+```
+
+It is embedded in the client binary; rotate after the demo and restrict it in the ORS
+dashboard.
+
+### Why keep distance in the order if fee depends on it?
+
+`distanceKm` is saved as the shipment record and is the input to the distance fee tier.
+Old v1 `distanceKm` was only shipment info because the fee was flat; that is superseded.
+
+## Order, rider and admin questions
+
+### Why are order statuses `pending/assigned/delivered/cancelled` instead of `locked`?
+
+The three-role workflow needs a rider lifecycle. New orders start `pending`. A rider
+claims → `assigned`; delivers → `delivered`; admin can cancel → `cancelled` (or
+unassign → `pending`). Old v1 orders may still have `status: "locked"`; they are not
+migrated and do not enter the rider pending pool.
+
+### How does atomic claiming work?
+
+`FirestoreOrderService.claimOrder` runs a Firestore transaction: it reads the order,
+checks `status == pending`, `riderId == null`, and that the rider is not in
+`blockedRiderIds`, then updates `status: assigned`, `riderId`, `riderName`,
+`assignedAt`, `updatedAt`. Firestore serializes conflicting transactions, so only the
+first rider succeeds; the second gets a friendly `OrderFailure`. Rules repeat the same
+checks, including `resource.data.status == 'pending'`, `resource.data.riderId == null`
+and blocked-rider check, plus `changedOnly(...)`.
+
+### How does unable-to-deliver / return work?
+
+Rider must enter a reason (≥3 trimmed chars). `returnOrder` transaction checks the
+caller is the assigned rider and status `assigned`, then sets `status: pending`,
+`riderId: null`, `riderName: null`, `assignedAt: null`, appends a
+`deliveryAttempts` entry `{riderId, riderName, reason, at}`, appends the rider to
+`blockedRiderIds`, and updates `updatedAt`. The rider no longer sees the order in
+Available and a direct claim is rejected. Another rider can claim it. Rules allow only
+those changed keys on return.
+
+### How does delivering work?
+
+`markDelivered` transaction checks caller is assigned rider and status `assigned`, then
+sets `status: delivered`, `deliveredAt`, `updatedAt`. Rules allow only `status`,
+`deliveredAt`, `updatedAt` changes. Delivered and cancelled orders are closed; admin
+cannot cancel delivered, and rider cannot return after delivery.
+
+### How do admin assign/reassign/unassign/cancel work?
+
+`adminAssignOrder` transaction allows pending/assigned orders and writes `assigned`,
+`riderId`, `riderName`, `assignedAt` (overwrites previous rider on reassign).
+`adminUnassignOrder` returns assigned → pending and clears rider fields.
+`adminCancelOrder` allows pending/assigned → cancelled and clears rider fields.
+Admin UI lists only approved riders with `active == true`; the rider stream is cached in
+the sheet state so selecting a dropdown value does not resubscribe/reset. Rules allow
+admin updates on orders without field restrictions.
 
 ### Why `FieldValue.serverTimestamp()`?
 
-The device clock can be wrong or manipulated. The server timestamp records when
-Firestore accepted the order. The client model’s local `DateTime` is only for the
-success screen; `Order.toMap()` intentionally omits `createdAt`, and
-`FirestoreOrderService` adds the server timestamp.
+Device clocks can be wrong. Server timestamps record when Firestore accepted the order,
+assignment, attempt or delivery. `Order.toMap()` omits `createdAt`; services add server
+timestamps for lifecycle events. `DeliveryAttempt.at` is a local `DateTime` snapshot
+inside an array element.
 
 ### Why `add()` instead of a client-generated order ID?
 
-`add()` creates one auto-ID document per order, matches the required schema and
-avoids client ID collisions. The visible tracking ID (`TRK` + 4 random digits) is
-separate and is not used as the Firestore document ID.
+`add()` creates one auto-ID document per order and avoids client ID collisions. The
+visible tracking ID (`TRK` + 4 random digits) is separate and not the document ID.
 
 ### How is Back prevented from returning to checkout?
 
@@ -186,137 +354,187 @@ Navigator.pushNamedAndRemoveUntil(
 );
 ```
 
-This preserves only the first route (`AuthGate`) and removes the store, cart and
-checkout routes. Back from the success screen goes to the account menu, not
-checkout.
+Only the first route (`AuthGate`) survives; store/cart/checkout routes are removed.
+Back from success goes to the account menu, not checkout.
 
 ### When is the cart cleared?
 
 `CheckoutProvider.placeOrder` returns a non-null `Order` only after
-`OrderService.placeOrder` completes successfully. The checkout screen then:
+`OrderService.placeOrder` completes. Then checkout clears the cart and navigates to
+success. On failure/timeout, cart and form remain for retry.
 
-1. clears the cart,
-2. navigates to the success screen.
+### What happens on timeout/failure?
 
-On failure or timeout, the cart and form remain so the user can retry.
-
-### What happens on a timeout or failure?
-
-The service applies a 15-second timeout and maps timeout/Firestore failures to a
-friendly `OrderFailure`. The screen shows a SnackBar with a **Retry** action.
-`isPlacingOrder` disables the button and shows a spinner while the write is in
-flight.
-
-Known limitation: if the server commits after the client times out, retrying can
-create a duplicate order. A production app would use idempotency keys.
+The order write has a 15-second timeout and maps timeout/Firestore failures to a
+friendly `OrderFailure`; the screen shows a SnackBar with Retry and disables the button
+while placing. Known limitation: if the server commits after timeout, retry can create a
+duplicate; production would use idempotency keys.
 
 ### Why is there no default payment method?
 
-The requirement says the user must choose. `CheckoutProvider.paymentMethod`
-starts as `null`, the ChoiceChips are unselected, and placing the order without a
-selection shows “Please choose a payment method.”
+The requirement says the user must choose. `CheckoutProvider.paymentMethod` starts
+`null`; chips are unselected; placing without selection shows “Please choose a payment
+method.”
 
 ### Are card details stored?
 
-No. Card number, PIN and CVV exist only in `TextEditingController`s inside
-`CheckoutScreen`. They are obscured, digits-only, validated for 16/4/3 digits and
-discarded with the screen. The `Order` model has only `paymentMethod`
-(`cod`/`card`). No print/log statement includes card data. The order-service test
-also asserts that no card/PIN/CVV keys reach Firestore.
+No. Card number, PIN and CVV exist only in `TextEditingController`s in
+`CheckoutScreen`, are obscured, digits-only, validated 16/4/3 digits and discarded. The
+`Order` model stores only `paymentMethod` (`cod`/`card`). No logs include card data, and
+the order-service test asserts no card/PIN/CVV keys reach Firestore.
 
-## Cart questions
+### How does the customer see rider info?
+
+`OrderDetailsView` shows the assigned rider's `riderName` when present. Rider phone is
+never stored on the order, never fetched into customer UI, and never shown. Customer
+sees only statuses Pending/Assigned/Delivered/Cancelled.
+
+### Why can a customer only see the final delivery fee?
+
+The requirement says customers see only the final delivery fee; hidden weights are
+admin-editable. Checkout helper text and Support FAQ were adjusted not to expose the
+weight/item surcharge breakdown. The bill shows subtotal, final delivery fee and total.
+
+## Cart and catalog questions
 
 ### How does duplicate handling work?
 
-`CartProvider.addItem` looks up the line by product name. If it exists, the UI
-first asks “Already in cart … Add more?”. If confirmed, a quantity dialog opens
-and the new quantity is merged into the existing line. `CartProvider` returns
-`false` if the merged quantity would exceed 100, leaving the cart unchanged.
+`CartProvider.addItem` finds a line by product (id when available, else name). If it
+exists, the UI asks “Already in cart … Add more?”; if confirmed, a quantity dialog
+merges the new quantity into the existing line. `CartProvider` returns false if merged
+quantity would exceed 100, leaving the cart unchanged.
 
 ### How does search work?
 
-The query is trimmed and lowercased, then compared with
-`product.name.toLowerCase().contains(query)`. It is a case-insensitive
-“contains” search over the 20 hardcoded names. An empty query shows a prompt; no
-match shows “Item not found”.
+The query is trimmed/lowercased and compared against product name **and category**
+contains. The catalog is the live Firestore active-product stream. Empty query shows a
+prompt; no match shows “Item not found”.
 
-### Why is quantity limited to 2 decimals and 100?
+### Why quantity limited to 2 decimals and 100?
 
-The requirements specify positive decimal quantities with at most two decimal
-places and a maximum of 100 for one line. The validator checks the format, then
-parses and checks the numeric range.
+Requirements: positive decimal quantities with at most two decimals and max 100 per
+line. Validators check format then range; `CartProvider` enforces the same cap on merge.
 
 ### Why no loyalty points or discount?
 
-The revised requirements removed both. The cart/provider/cart UI have no loyalty
-state, and `PricingService`/`Order` have no discount field. The FAQ note reflects
-the same rule. See `docs/REQUIREMENTS_CHANGELOG.md`.
+Removed by revised requirements. Cart/provider/UI have no loyalty state;
+`PricingService`/`Order` have no discount field. FAQ matches. See
+`docs/REQUIREMENTS_CHANGELOG.md`.
 
-### What happens if the cart is empty at “Checkout”?
+### Why no stock counts?
 
-The store menu checks `CartProvider.isEmpty` and shows a SnackBar instead of
-opening checkout. The checkout bill step also handles an empty cart defensively.
-The provider rejects an empty item list before writing anything.
+Out of scope by requirement. Admin hides unavailable products with `active: false`
+(soft delete); customer queries only read active products. Products are never deleted
+from the catalog UI.
+
+### What happens if the cart is empty at Checkout?
+
+Store menu checks `CartProvider.isEmpty` and shows a SnackBar instead of opening
+checkout. The bill step also handles empty cart defensively; `CheckoutProvider` rejects
+empty items before writing.
+
+### Why does the catalog start only after login?
+
+Firestore rules require authentication to read products. `CatalogProvider` is a proxy
+that subscribes when `AuthProvider.user?.uid` becomes non-null and cancels on logout, so
+customers never hit permission-denied before sign-in.
 
 ## Firestore data model recall
 
 ```text
 users/{uid}
-  name, email, username, createdAt(server)
+  name, email, username, phone, createdAt(server), updatedAt(server)
+
+roles/{uid}                        // admin-only writes
+  role("admin"|"rider"), active(bool), updatedAt(server)
+
+riderRequests/{uid}
+  name, email, phone, cnic, licenseNumber, vehicleNumber,
+  status("pending"|"approved"|"rejected"), active(bool),
+  reviewedBy(adminUid|null), reviewedAt(server|null),
+  createdAt(server), updatedAt(server)
+
+products/{id}
+  name, price, unit, category, weightKg(hidden), active(bool),
+  createdAt(server), updatedAt(server)
 
 orders/{autoId}
-  uid, items[{name, qty, unit, unitPrice, lineTotal}],
-  subtotal, deliveryFee(500), total,
+  uid,
+  items[{name, qty, unit, unitPrice, lineTotal, productId, weightKg}],
+  subtotal, deliveryFee, total,
   paymentMethod("cod"|"card"),
   deliveryAddress, billingAddress, distanceKm,
-  trackingId("TRK" + 4 digits), status("locked"),
-  createdAt(server)
+  trackingId("TRK"+4 digits),
+  customerName, customerPhone, deliveryLat, deliveryLng,
+  totalWeightKg, lineCount,
+  status("pending"|"assigned"|"delivered"|"cancelled"),
+  riderId|null, riderName|null,
+  deliveryAttempts[{riderId, riderName, reason, at}],
+  blockedRiderIds[uid],
+  assignedAt|null, deliveredAt|null, cancelledAt|null,
+  createdAt(server), updatedAt(server)
 
 complaints/{autoId}
-  uid, text(1..100), createdAt(server)
+  uid, text(1..100), resolved(bool), resolvedAt(server|null),
+  createdAt(server)
 ```
+
+No discount, loyalty, stock, card/PIN/CVV or rider phone fields.
 
 ## Tricky examiner questions
 
-**“Can a user read another user’s order?”**
-No — rules require `resource.data.uid == request.auth.uid` for reads.
+**“Can a user read another user's order?”** No — rules allow owner, admin, or a rider
+only when the order is pending or assigned to that rider.
 
-**“Can a user edit a saved order?”**
-No — client updates and deletes are denied by the rules.
+**“Can a customer edit a saved order?”** No — customer updates are denied; only admin or
+the assigned rider's claim/return/deliver transitions are allowed.
 
-**“Can a malicious client send a wrong total?”**
-Yes, in principle. Rules enforce ownership/status but not the prices. That is a
-documented limitation; a production backend would recompute the bill.
+**“Can a rider claim an order twice or reaccept after returning it?”** No — transaction
+checks `status == pending`/`riderId == null`/blocked list; rules check the same, and
+`blockedRiderIds` is appended on return.
 
-**“Why not store the cart in Firestore?”**
-Out of scope; the requirement calls for an in-memory cart, and it is cleared on
-logout. Storing it would add cross-device sync and conflict handling.
+**“Can a rider edit CNIC/license/vehicle after approval?”** No — no UI edit path and
+rules allow owner update only from `rejected` to `pending`; approved riders cannot write
+their request.
 
-**“Why is distance still asked for if the fee is flat?”**
-It is shipment information saved as `distanceKm`. Only the fee calculation was
-changed by the revised requirements.
+**“Can a user make themselves admin?”** No — `roles/{uid}` is admin-write-only and
+signup never creates a role document. First admin is manual in the Console.
 
-**“Why does the app still work if Firebase is temporarily down?”**
-Login/order/complaint writes fail with friendly SnackBars and can be retried, but
-the app does not have offline-first cart/order behavior.
+**“Can a malicious client send a wrong total or fake role?”** Role claims are denied by
+rules; wrong totals are possible in principle because rules do not recompute fee
+arithmetic (client-side by design). Documented limitation; production needs a trusted
+backend.
 
-**“Why no order-history screen?”**
-Explicitly out of scope. The success screen shows the current order; order
-documents remain available in the console.
+**“Why not store the cart in Firestore?”** In-memory cart is in scope; cleared on logout.
+Storing would add sync/conflict handling.
 
-**“Why so many tests for a small app?”**
-The critical logic is testable without a device: pricing, validators, cart,
-cooldown and the order document shape. The tests use fakes, so they run fast and
-do not require Firebase.
+**“Why is the ORS key not in the repo?”** Secret hygiene; passed via `--dart-define`,
+not committed, rotate after demo. It is still embedded in the client binary, which is
+acceptable for a course demo.
 
-**“What was the hardest part?”**
-Keeping the displayed bill and the stored order consistent (one pricing service),
-and making auth/cart/checkout reset correctly through proxy providers without
-letting notifiers depend on Firebase.
+**“What if ORS is down?”** Pin confirmation fails with Retry; checkout remains blocked.
+No silent guessed fee.
 
-**“What would you add with more time?”**
-Idempotent order IDs, server-side repricing, persisted cart, offline support,
-admin complaint viewer, order history and real payment integration.
+**“Why do old orders say locked?”** v1 schema; not migrated. New orders use the
+four-status lifecycle. Old orders remain readable by owner/admin but are not in the rider
+pool.
+
+**“What happens when a rider is disabled while assigned an order?”** Disabled rider
+cannot perform role actions (rules require active role); admin can reassign/unassign the
+order. The rider's app shows the disabled screen live.
+
+**“Why so many tests?”** Critical logic is testable without a device: pricing tiers,
+validators, catalog, cart, auth cooldown, checkout order shape, rider/admin order
+lifecycle, role approval/reapply/disable, and a widget checkout flow. All use fakes and
+run fast.
+
+**“What was the hardest part?”** Keeping client totals, Firestore security rules and
+transactional order transitions consistent across three roles, plus making live role
+access and checkout state reset cleanly without notifiers importing Firebase.
+
+**“What would you add with more time?”** Server-side repricing, idempotent order IDs,
+persisted cart/offline support, real payment gateway, product/rider photos, admin
+account-management UI, true hidden-weight separation, and device/APK CI.
 
 ## Commands to remember
 
@@ -324,23 +542,31 @@ admin complaint viewer, order history and real payment integration.
 flutter pub get
 flutter analyze
 flutter test
-flutter run -d <device-id>
 
-firebase login
-# .firebaserc already selects onlicerystore-7862c; use --add only for another project
-firebase use --add
-firebase deploy --only firestore
+# Run on a phone/emulator with ORS routing enabled
+flutter run -d <device-id> --dart-define=ORS_API_KEY=<key>
+
+# Deploy current Firestore rules (rules already deployed 2026-12-17)
+npx --yes firebase-tools login
+npx --yes firebase-tools deploy --only firestore:rules --project onlicerystore-7862c
 ```
 
 ## Last-minute checklist
 
-- [ ] Firebase Email/Password provider is enabled.
-- [ ] `firestore.rules` is published (production-mode default rules deny writes).
-- [ ] Emulator/phone has internet.
-- [ ] Demo account exists (or sign up live).
-- [ ] Open the Firebase Console in another tab to show `users`, `orders`,
-      `complaints`.
-- [ ] Have the cart/checkout path and one support submission ready.
-- [ ] Know the pricing line: **subtotal + flat Rs. 500, no loyalty, no discount**.
-- [ ] Know the order line: **one auto-ID doc, `TRK####`, `locked`, server time,
-      cart cleared only after success, Back cannot return to checkout**.
+- [ ] Firebase Email/Password provider enabled.
+- [ ] `firestore.rules` deployed (compiled successfully on 2026-12-17 for
+      `onlicerystore-7862c`).
+- [ ] Admin Auth user exists and `roles/{adminUid}` = `role: "admin"`, `active: true`.
+- [ ] Catalog seeded by admin (20 products) or products added.
+- [ ] `flutter analyze` clean; `flutter test` 63 passing.
+- [ ] Phone/emulator online and running with `--dart-define=ORS_API_KEY=<key>`.
+- [ ] Demo accounts ready: customer, admin, two riders (or sign up live).
+- [ ] Firebase Console open to show `users`, `roles`, `riderRequests`, `products`,
+      `orders`, `complaints`.
+- [ ] Know pricing line: **distance tier (100/200/300) + weight (0/50/100) + items
+      (0/25/50); customer sees final fee only**.
+- [ ] Know order line: **auto-ID doc, `TRK####`, pending → assigned → delivered /
+      cancelled, server time, cart cleared only after success, Back cannot return to
+      checkout**.
+- [ ] Know rider line: **atomic transaction claim, return requires reason + logs attempt
+      + blocks that rider, deliver only assigned rider, admin reassign/unassign/cancel**.

@@ -6,8 +6,10 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../models/role_models.dart';
 import '../models/user_profile.dart';
 import '../services/auth_service.dart';
+import '../services/role_service.dart';
 
 enum AuthStatus { loading, authenticated, unauthenticated }
 
@@ -18,9 +20,11 @@ enum AuthStatus { loading, authenticated, unauthenticated }
 class AuthProvider extends ChangeNotifier {
   AuthProvider(
     this._authService, {
+    RoleService? roleService,
     Duration cooldownDuration = const Duration(seconds: 30),
     Duration tickDuration = const Duration(seconds: 1),
-  }) : _cooldownDuration = cooldownDuration,
+  }) : _roleService = roleService,
+       _cooldownDuration = cooldownDuration,
        _tickDuration = tickDuration {
     _subscription = _authService.authStateChanges.listen(
       _handleAuthState,
@@ -31,15 +35,18 @@ class AuthProvider extends ChangeNotifier {
   static const int maxLoginAttempts = 3;
 
   final AuthService _authService;
+  final RoleService? _roleService;
   final Duration _cooldownDuration;
   final Duration _tickDuration;
 
   StreamSubscription<AuthUser?>? _subscription;
+  StreamSubscription<UserAccess>? _accessSubscription;
   Timer? _cooldownTimer;
   bool _disposed = false;
 
   AuthStatus _status = AuthStatus.loading;
   AuthUser? _user;
+  UserAccess? _access;
   bool _isBusy = false;
   String? _errorMessage;
 
@@ -49,6 +56,7 @@ class AuthProvider extends ChangeNotifier {
 
   AuthStatus get status => _status;
   AuthUser? get user => _user;
+  UserAccess? get access => _access;
   bool get isBusy => _isBusy;
   String? get errorMessage => _errorMessage;
 
@@ -62,11 +70,44 @@ class AuthProvider extends ChangeNotifier {
   int get cooldownSeconds => _cooldownSeconds;
 
   void _handleAuthState(AuthUser? user) {
+    _accessSubscription?.cancel();
+    _accessSubscription = null;
     _user = user;
-    _status = user == null
-        ? AuthStatus.unauthenticated
-        : AuthStatus.authenticated;
+
+    if (user == null) {
+      _access = null;
+      _status = AuthStatus.unauthenticated;
+      _notify();
+      return;
+    }
+
+    final roleService = _roleService;
+    if (roleService == null) {
+      _access = const UserAccess.user();
+      _status = AuthStatus.authenticated;
+      _notify();
+      return;
+    }
+
+    // Keep the splash visible until the role and rider application are known,
+    // so an admin or rider never briefly sees the customer shell.
+    _access = null;
+    _status = AuthStatus.loading;
     _notify();
+    _accessSubscription = roleService.watchAccess(user.uid).listen(
+      (access) {
+        _access = access;
+        _status = AuthStatus.authenticated;
+        _notify();
+      },
+      onError: (Object error) {
+        _access = const UserAccess.user();
+        _status = AuthStatus.authenticated;
+        _errorMessage =
+            'Could not load account permissions. Some features may be unavailable.';
+        _notify();
+      },
+    );
   }
 
   void _handleAuthStreamError(Object error) {
@@ -179,6 +220,108 @@ class AuthProvider extends ChangeNotifier {
       _isBusy = false;
       _notify();
     }
+  }
+
+  Future<bool> signUpRider({
+    required String name,
+    required String email,
+    required String phone,
+    required String password,
+    required String cnic,
+    required String licenseNumber,
+    required String vehicleNumber,
+  }) async {
+    if (_isBusy) {
+      return false;
+    }
+
+    _isBusy = true;
+    _errorMessage = null;
+    _notify();
+
+    try {
+      await _authService.signUpRider(
+        name: name,
+        email: email,
+        phone: phone,
+        password: password,
+        cnic: cnic,
+        licenseNumber: licenseNumber,
+        vehicleNumber: vehicleNumber,
+      );
+      _failedAttempts = 0;
+      _errorMessage = null;
+      _stopCooldownTimer();
+      _cooldownSeconds = 0;
+      _cooldownUntil = null;
+      return true;
+    } on AuthFailure catch (failure) {
+      _errorMessage = failure.message;
+      return false;
+    } catch (_) {
+      _errorMessage =
+          'Could not create your rider account. Please try again.';
+      return false;
+    } finally {
+      _isBusy = false;
+      _notify();
+    }
+  }
+
+  Future<bool> updatePhone(String phone) async {
+    final uid = _user?.uid;
+    if (uid == null) {
+      _errorMessage = 'You must be signed in to update your phone number.';
+      _notify();
+      return false;
+    }
+    if (_isBusy) {
+      return false;
+    }
+
+    _isBusy = true;
+    _errorMessage = null;
+    _notify();
+    try {
+      await _authService.updatePhone(uid: uid, phone: phone);
+      return true;
+    } on AuthFailure catch (failure) {
+      _errorMessage = failure.message;
+      return false;
+    } catch (_) {
+      _errorMessage = 'Could not save your phone number. Please retry.';
+      return false;
+    } finally {
+      _isBusy = false;
+      _notify();
+    }
+  }
+
+  /// Re-subscribes to role documents after a manual refresh.
+  void refreshAccess() {
+    final user = _user;
+    final roleService = _roleService;
+    if (user == null || roleService == null) {
+      return;
+    }
+    _accessSubscription?.cancel();
+    _access = null;
+    _status = AuthStatus.loading;
+    _notify();
+    _accessSubscription = roleService.watchAccess(user.uid).listen(
+      (access) {
+        _access = access;
+        _status = AuthStatus.authenticated;
+        _notify();
+      },
+      onError: (Object error) {
+        _access = const UserAccess.user();
+        _status = AuthStatus.authenticated;
+        _errorMessage =
+            'Could not load account permissions. Some features may be unavailable.';
+        _notify();
+      },
+    );
   }
 
   Future<bool> sendPasswordResetEmail(String email) async {
@@ -294,6 +437,7 @@ class AuthProvider extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _subscription?.cancel();
+    _accessSubscription?.cancel();
     _stopCooldownTimer();
     super.dispose();
   }

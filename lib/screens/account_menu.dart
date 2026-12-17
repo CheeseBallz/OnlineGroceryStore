@@ -91,6 +91,16 @@ class AccountMenuScreen extends StatelessWidget {
                   ),
                   const Divider(height: 1),
                   ListTile(
+                    leading: const Icon(Icons.receipt_long_outlined),
+                    title: const Text('My orders'),
+                    subtitle: const Text('Live order status and rider'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () {
+                      Navigator.of(context).pushNamed(AppRoutes.myOrders);
+                    },
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
                     leading: const Icon(Icons.storefront_outlined),
                     title: const Text('Start shopping'),
                     trailing: const Icon(Icons.chevron_right),

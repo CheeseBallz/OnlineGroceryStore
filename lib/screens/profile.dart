@@ -5,6 +5,7 @@ import '../app_routes.dart';
 import '../models/user_profile.dart';
 import '../providers/auth_provider.dart';
 import '../services/auth_service.dart';
+import '../utils/validators.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -44,6 +45,64 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final message = auth.errorMessage ?? 'Could not sign out.';
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _editPhone(UserProfile profile) async {
+    final controller = TextEditingController(text: profile.phone);
+    final value = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Phone number'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          keyboardType: TextInputType.phone,
+          decoration: const InputDecoration(
+            labelText: 'Phone number',
+            helperText: 'Required before checkout.',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(controller.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (value == null || !mounted) {
+      return;
+    }
+    final error = Validators.phone(value);
+    if (error != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error)));
+      return;
+    }
+    final auth = context.read<AuthProvider>();
+    final saved = await auth.updatePhone(value);
+    if (!mounted) {
+      return;
+    }
+    if (saved) {
+      _reload();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Phone number saved.')),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(auth.errorMessage ?? 'Could not save phone number.'),
+        ),
+      );
+    }
   }
 
   @override
@@ -95,6 +154,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         leading: const Icon(Icons.badge_outlined),
                         title: const Text('Username'),
                         subtitle: Text(profile.username),
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.phone_outlined),
+                        title: const Text('Phone'),
+                        subtitle: Text(
+                          profile.phone.isEmpty
+                              ? 'Not added yet - required before checkout'
+                              : profile.phone,
+                        ),
+                        trailing: TextButton(
+                          onPressed: () => _editPhone(profile),
+                          child: Text(profile.phone.isEmpty ? 'Add' : 'Edit'),
+                        ),
                       ),
                     ],
                   ),

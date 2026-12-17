@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
-import '../data/catalog.dart';
 import '../models/product.dart';
+import '../providers/catalog_provider.dart';
 import '../widgets/cart_badge_button.dart';
 import '../widgets/product_tile.dart';
 
@@ -37,8 +38,13 @@ class _SearchAddScreenState extends State<SearchAddScreen> {
     }
 
     final query = rawQuery.toLowerCase();
-    final matches = catalog
-        .where((product) => product.name.toLowerCase().contains(query))
+    final products = context.read<CatalogProvider>().products;
+    final matches = products
+        .where(
+          (product) =>
+              product.name.toLowerCase().contains(query) ||
+              product.category.toLowerCase().contains(query),
+        )
         .toList();
 
     setState(() {
@@ -49,6 +55,7 @@ class _SearchAddScreenState extends State<SearchAddScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final catalog = context.watch<CatalogProvider>();
     return Scaffold(
       appBar: AppBar(
         title: const Text('Search & Add'),
@@ -66,7 +73,7 @@ class _SearchAddScreenState extends State<SearchAddScreen> {
                     textInputAction: TextInputAction.search,
                     onSubmitted: (_) => _search(),
                     decoration: const InputDecoration(
-                      labelText: 'Item name',
+                      labelText: 'Item name or category',
                       prefixIcon: Icon(Icons.search),
                     ),
                   ),
@@ -74,7 +81,7 @@ class _SearchAddScreenState extends State<SearchAddScreen> {
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
-                      onPressed: _search,
+                      onPressed: catalog.isLoading ? null : _search,
                       icon: const Icon(Icons.search),
                       label: const Text('Search'),
                     ),
@@ -82,21 +89,43 @@ class _SearchAddScreenState extends State<SearchAddScreen> {
                 ],
               ),
             ),
-            Expanded(child: _buildResults(context)),
+            Expanded(child: _buildResults(context, catalog)),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildResults(BuildContext context) {
+  Widget _buildResults(BuildContext context, CatalogProvider catalog) {
+    if (catalog.isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (catalog.errorMessage != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(catalog.errorMessage!, textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: catalog.refresh,
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     if (!_hasSearched) {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
           child: Text(
-            'Search the catalog by name, for example "apple" or "mil".\n'
-            'Matching is case-insensitive and ignores leading/trailing spaces.',
+            'Search the Firestore catalog by name or category, for example '
+            '"apple", "Dairy" or "mil".\n'
+            'Matching is case-insensitive.',
             textAlign: TextAlign.center,
           ),
         ),
@@ -114,7 +143,7 @@ class _SearchAddScreenState extends State<SearchAddScreen> {
               SizedBox(height: 12),
               Text('Item not found', style: TextStyle(fontSize: 18)),
               SizedBox(height: 4),
-              Text('Try a different name.'),
+              Text('Try a different name or category.'),
             ],
           ),
         ),

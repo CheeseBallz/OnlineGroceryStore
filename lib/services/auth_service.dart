@@ -45,4 +45,25 @@ abstract class AuthService {
   });
 
   Future<UserProfile?> fetchProfile(String uid);
+
+  /// Creates an Auth user, a customer profile and a pending rider application.
+  ///
+  /// Concrete test doubles may leave this unimplemented; only the rider signup
+  /// screen calls it.
+  Future<AuthUser> signUpRider({
+    required String name,
+    required String email,
+    required String phone,
+    required String password,
+    required String cnic,
+    required String licenseNumber,
+    required String vehicleNumber,
+  }) {
+    throw UnimplementedError('Rider signup is not supported by this service.');
+  }
+
+  /// Saves the customer phone number required before checkout.
+  Future<void> updatePhone({required String uid, required String phone}) {
+    throw UnimplementedError('Phone updates are not supported by this service.');
+  }
 }

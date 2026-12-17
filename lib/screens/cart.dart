@@ -116,9 +116,27 @@ class CartScreen extends StatelessWidget {
               children: [
                 _totalRow(context, 'Subtotal', cart.subtotal),
                 const SizedBox(height: 6),
-                _totalRow(context, 'Delivery fee (flat)', cart.deliveryFee),
-                const Divider(height: 24),
-                _totalRow(context, 'Total', cart.total, emphasize: true),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Delivery fee',
+                        style: Theme.of(context).textTheme.bodyLarge,
+                      ),
+                    ),
+                    Text(
+                      'Calculated at checkout',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  ],
+                ),
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Based on ORS road distance, package weight and number '
+                    'of item lines. The final amount is shown on the bill.',
+                  ),
+                ),
                 const SizedBox(height: 16),
                 SizedBox(
                   width: double.infinity,

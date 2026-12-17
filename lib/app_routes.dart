@@ -5,9 +5,11 @@ import 'screens/cart.dart';
 import 'screens/change_password.dart';
 import 'screens/checkout.dart';
 import 'screens/menu_add.dart';
+import 'screens/my_orders.dart';
 import 'screens/order_success.dart';
 import 'screens/profile.dart';
 import 'screens/recover_password.dart';
+import 'screens/rider_signup.dart';
 import 'screens/search_add.dart';
 import 'screens/signup.dart';
 import 'screens/store_menu.dart';
@@ -18,6 +20,7 @@ class AppRoutes {
   AppRoutes._();
 
   static const String signup = '/signup';
+  static const String riderSignup = '/rider-signup';
   static const String recoverPassword = '/recover-password';
   static const String profile = '/profile';
   static const String changePassword = '/change-password';
@@ -28,12 +31,18 @@ class AppRoutes {
   static const String checkout = '/checkout';
   static const String orderSuccess = '/order-success';
   static const String support = '/support';
+  static const String myOrders = '/my-orders';
 
   static Route<dynamic> onGenerateRoute(RouteSettings settings) {
     switch (settings.name) {
       case signup:
         return MaterialPageRoute<dynamic>(
           builder: (_) => const SignupScreen(),
+          settings: settings,
+        );
+      case riderSignup:
+        return MaterialPageRoute<dynamic>(
+          builder: (_) => const RiderSignupScreen(),
           settings: settings,
         );
       case recoverPassword:
@@ -86,6 +95,11 @@ class AppRoutes {
       case support:
         return MaterialPageRoute<dynamic>(
           builder: (_) => const SupportScreen(),
+          settings: settings,
+        );
+      case myOrders:
+        return MaterialPageRoute<dynamic>(
+          builder: (_) => const MyOrdersScreen(),
           settings: settings,
         );
       default:

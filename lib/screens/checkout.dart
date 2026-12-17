@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
 import '../app_routes.dart';
 import '../models/cart_item.dart';
+import '../providers/auth_provider.dart';
 import '../providers/cart_provider.dart';
 import '../providers/checkout_provider.dart';
+import '../services/route_service.dart';
 import '../utils/formatters.dart';
 import '../utils/validators.dart';
+import 'map_picker.dart';
 
 /// Three-step checkout: delivery details -> bill -> payment.
 class CheckoutScreen extends StatefulWidget {
@@ -21,34 +25,55 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   final _addressFormKey = GlobalKey<FormState>();
   final _paymentFormKey = GlobalKey<FormState>();
 
+  final _nameController = TextEditingController();
+  final _phoneController = TextEditingController();
   final _deliveryController = TextEditingController();
   final _billingController = TextEditingController();
-  final _distanceController = TextEditingController();
   final _cardNumberController = TextEditingController();
   final _pinController = TextEditingController();
   final _cvvController = TextEditingController();
 
   int _step = 0;
   bool _showPaymentError = false;
+  bool _savingPhone = false;
 
   @override
   void initState() {
     super.initState();
-    // Starting a new checkout should not reuse stale form state from a
-    // previous visit. Post-frame avoids changing a notifier during build.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) {
         return;
       }
-      context.read<CheckoutProvider>().reset();
+      final checkout = context.read<CheckoutProvider>();
+      checkout.reset();
+      try {
+        final profile = await context.read<AuthProvider>().fetchProfile();
+        if (!mounted || profile == null) {
+          return;
+        }
+        if (_nameController.text.isEmpty) {
+          _nameController.text = profile.name;
+        }
+        if (_phoneController.text.isEmpty) {
+          _phoneController.text = profile.phone;
+        }
+        checkout.setCustomer(
+          name: _nameController.text,
+          phone: _phoneController.text,
+        );
+      } catch (_) {
+        // Leave the fields editable; checkout validates them again before
+        // saving the phone and building the order.
+      }
     });
   }
 
   @override
   void dispose() {
+    _nameController.dispose();
+    _phoneController.dispose();
     _deliveryController.dispose();
     _billingController.dispose();
-    _distanceController.dispose();
     _cardNumberController.dispose();
     _pinController.dispose();
     _cvvController.dispose();
@@ -66,18 +91,75 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     }
   }
 
-  void _goToBill() {
+  Future<void> _pickLocation() async {
+    final checkout = context.read<CheckoutProvider>();
+    final initial = checkout.deliveryLat != null && checkout.deliveryLng != null
+        ? LatLng(checkout.deliveryLat!, checkout.deliveryLng!)
+        : null;
+    final result = await Navigator.of(context).push<DeliveryLocation>(
+      MaterialPageRoute<DeliveryLocation>(
+        builder: (_) => MapPickerScreen(initialPoint: initial),
+      ),
+    );
+    if (result == null || !mounted) {
+      return;
+    }
+    _deliveryController.text = result.address;
+    checkout.setDeliveryLocation(
+      lat: result.point.latitude,
+      lng: result.point.longitude,
+      address: result.address,
+      distanceKm: result.distanceKm,
+    );
+  }
+
+  Future<void> _goToBill() async {
     if (_addressFormKey.currentState?.validate() != true) {
       return;
     }
-
     final checkout = context.read<CheckoutProvider>();
+    if (checkout.distanceKm == null || checkout.deliveryLat == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Choose your delivery location on the map so we can calculate the '
+            'road distance.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _savingPhone = true;
+    });
+    final auth = context.read<AuthProvider>();
+    final saved = await auth.updatePhone(_phoneController.text.trim());
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _savingPhone = false;
+    });
+    if (!saved) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            auth.errorMessage ?? 'Could not save your phone number.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    checkout.setCustomer(
+      name: _nameController.text,
+      phone: _phoneController.text,
+    );
     checkout.setAddresses(
       delivery: _deliveryController.text,
       billing: _billingController.text,
     );
-    checkout.setDistance(double.parse(_distanceController.text.trim()));
-
     setState(() {
       _step = 1;
       _showPaymentError = false;
@@ -86,13 +168,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
   void _selectPayment(String method) {
     if (method == 'cod') {
-      // Card details are never needed for cash on delivery, so drop them from
-      // memory as soon as the user switches.
       _cardNumberController.clear();
       _pinController.clear();
       _cvvController.clear();
     }
-
     context.read<CheckoutProvider>().setPaymentMethod(method);
     setState(() {
       _showPaymentError = false;
@@ -103,7 +182,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     if (!mounted) {
       return;
     }
-
     final checkout = context.read<CheckoutProvider>();
     if (checkout.isPlacingOrder) {
       return;
@@ -116,27 +194,24 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       });
       return;
     }
-
     if (method == 'card' && _paymentFormKey.currentState?.validate() != true) {
       return;
     }
 
     final cart = context.read<CartProvider>();
     if (cart.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Your cart is empty.')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Your cart is empty.')),
+      );
       return;
     }
 
     FocusManager.instance.primaryFocus?.unfocus();
     final items = List<CartItem>.from(cart.items);
-
     final order = await checkout.placeOrder(items);
-
     if (!mounted) {
       return;
     }
-
     if (order == null) {
       final message =
           checkout.errorMessage ?? 'Could not place your order. Try again.';
@@ -149,7 +224,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
 
-    // Clear only after the Firestore write has completed successfully.
     context.read<CartProvider>().clear();
     Navigator.of(context).pushNamedAndRemoveUntil(
       AppRoutes.orderSuccess,
@@ -200,6 +274,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   }
 
   Widget _buildAddressStep(CheckoutProvider checkout) {
+    final distance = checkout.distanceKm;
     return Form(
       key: _addressFormKey,
       child: ListView(
@@ -211,11 +286,79 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           ),
           const SizedBox(height: 12),
           TextFormField(
+            key: const ValueKey('checkout-name'),
+            controller: _nameController,
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+              labelText: 'Full name',
+              prefixIcon: Icon(Icons.person_outline),
+              border: OutlineInputBorder(),
+            ),
+            validator: Validators.name,
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            key: const ValueKey('checkout-phone'),
+            controller: _phoneController,
+            keyboardType: TextInputType.phone,
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+              labelText: 'Phone number',
+              helperText: 'Required so the rider can contact you.',
+              prefixIcon: Icon(Icons.phone_outlined),
+              border: OutlineInputBorder(),
+            ),
+            validator: Validators.phone,
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.map_outlined),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          distance == null
+                              ? 'Choose your delivery pin'
+                              : 'Road distance: ${formatDistance(distance)}',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: _pickLocation,
+                    icon: const Icon(Icons.pin_drop_outlined),
+                    label: const Text('Choose on map'),
+                  ),
+                  if (distance != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        'The final delivery fee is shown on the bill before '
+                        'payment.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            key: const ValueKey('checkout-delivery'),
             controller: _deliveryController,
             maxLines: 2,
             decoration: const InputDecoration(
               labelText: 'Delivery address',
               hintText: 'House, street, area, city',
+              helperText: 'Prefilled from the map and editable.',
               border: OutlineInputBorder(),
             ),
             validator: Validators.address,
@@ -234,6 +377,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           ),
           if (!checkout.sameAsDelivery)
             TextFormField(
+              key: const ValueKey('checkout-billing'),
               controller: _billingController,
               maxLines: 2,
               decoration: const InputDecoration(
@@ -243,23 +387,16 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               ),
               validator: Validators.address,
             ),
-          const SizedBox(height: 12),
-          TextFormField(
-            controller: _distanceController,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-              labelText: 'Distance in km',
-              hintText: 'e.g. 4.5',
-              helperText:
-                  'Saved with the order. Delivery is always a flat Rs. 500.',
-              border: OutlineInputBorder(),
-            ),
-            validator: Validators.distance,
-          ),
           const SizedBox(height: 24),
           FilledButton.icon(
-            onPressed: _goToBill,
-            icon: const Icon(Icons.arrow_forward),
+            onPressed: _savingPhone ? null : _goToBill,
+            icon: _savingPhone
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.arrow_forward),
             label: const Text('Review bill'),
           ),
         ],
@@ -269,7 +406,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
   Widget _buildBillStep(CheckoutProvider checkout, CartProvider cart) {
     final items = cart.items;
-
     if (items.isEmpty) {
       return const Center(
         child: Padding(
@@ -279,9 +415,16 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       );
     }
 
+    final deliveryFee = checkout.deliveryFeeFor(items);
+    final total = checkout.totalFor(items);
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        Text('Customer', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 4),
+        Text('${checkout.customerName} • ${checkout.customerPhone}'),
+        const SizedBox(height: 8),
         Text('Deliver to', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 4),
         Text(checkout.deliveryAddress),
@@ -295,8 +438,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         ),
         const SizedBox(height: 8),
         Text(
-          'Distance: ${formatDistance(checkout.distanceKm ?? 0)} '
-          '(flat delivery fee)',
+          'Road distance: ${formatDistance(checkout.distanceKm ?? 0)}',
         ),
         const Divider(height: 24),
         Text('Items', style: Theme.of(context).textTheme.titleMedium),
@@ -315,9 +457,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         const Divider(height: 24),
         _summaryRow('Subtotal', cart.subtotal),
         const SizedBox(height: 4),
-        _summaryRow('Delivery fee (flat)', cart.deliveryFee),
+        _summaryRow('Delivery fee', deliveryFee),
         const Divider(height: 24),
-        _summaryRow('Total', cart.total, emphasize: true),
+        _summaryRow('Total', total, emphasize: true),
         const SizedBox(height: 24),
         Row(
           children: [
@@ -350,6 +492,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
   Widget _buildPaymentStep(CheckoutProvider checkout, CartProvider cart) {
     final isCard = checkout.paymentMethod == 'card';
+    final total = checkout.totalFor(cart.items);
 
     return Form(
       key: _paymentFormKey,
@@ -446,7 +589,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             ),
           ],
           const Divider(height: 32),
-          _summaryRow('Total', cart.total, emphasize: true),
+          _summaryRow('Total', total, emphasize: true),
           const SizedBox(height: 16),
           FilledButton.icon(
             onPressed: checkout.isPlacingOrder ? null : _placeOrder,

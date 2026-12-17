@@ -54,6 +54,7 @@ class FirebaseAuthService implements AuthService {
         'name': name.trim(),
         'email': email.trim(),
         'username': username.trim(),
+        'phone': '',
         'createdAt': FieldValue.serverTimestamp(),
       });
 
@@ -67,7 +68,13 @@ class FirebaseAuthService implements AuthService {
         try {
           await createdUser.delete();
         } catch (_) {
-          // Nothing else we can do here; the original error is more useful.
+          // If deletion fails, at least do not leave a half-created account
+          // signed in on this device.
+          try {
+            await _auth.signOut();
+          } catch (_) {
+            // Nothing else we can do here; the original error is more useful.
+          }
         }
       }
       if (error is AuthFailure) {
@@ -76,6 +83,81 @@ class FirebaseAuthService implements AuthService {
       throw const AuthFailure(
         'profile-write-failed',
         'Your account could not be created because the profile could not be saved. Please try again.',
+      );
+    }
+  }
+
+  @override
+  Future<AuthUser> signUpRider({
+    required String name,
+    required String email,
+    required String phone,
+    required String password,
+    required String cnic,
+    required String licenseNumber,
+    required String vehicleNumber,
+  }) async {
+    User? createdUser;
+    try {
+      final credential = await _auth.createUserWithEmailAndPassword(
+        email: email.trim(),
+        password: password,
+      );
+      createdUser = credential.user;
+      if (createdUser == null) {
+        throw const AuthFailure(
+          'signup-failed',
+          'Could not create your rider account. Please try again.',
+        );
+      }
+
+      final batch = _firestore.batch();
+      batch.set(_firestore.collection('users').doc(createdUser.uid), {
+        'name': name.trim(),
+        'email': email.trim(),
+        'username': '',
+        'phone': phone.trim(),
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      batch.set(
+        _firestore.collection('riderRequests').doc(createdUser.uid),
+        {
+          'name': name.trim(),
+          'email': email.trim(),
+          'phone': phone.trim(),
+          'cnic': cnic.trim(),
+          'licenseNumber': licenseNumber.trim(),
+          'vehicleNumber': vehicleNumber.trim(),
+          'status': 'pending',
+          'active': true,
+          'createdAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        },
+      );
+      await batch.commit();
+
+      return AuthUser(uid: createdUser.uid, email: createdUser.email);
+    } on FirebaseAuthException catch (error) {
+      throw _mapAuthException(error);
+    } catch (error) {
+      if (createdUser != null) {
+        try {
+          await createdUser.delete();
+        } catch (_) {
+          try {
+            await _auth.signOut();
+          } catch (_) {
+            // The original error is more useful than the rollback error.
+          }
+        }
+      }
+      if (error is AuthFailure) {
+        rethrow;
+      }
+      throw const AuthFailure(
+        'profile-write-failed',
+        'Your rider account could not be created because the application '
+        'could not be saved. Please try again.',
       );
     }
   }
@@ -160,6 +242,24 @@ class FirebaseAuthService implements AuthService {
         );
       }
       throw _mapAuthException(error);
+    }
+  }
+
+  @override
+  Future<void> updatePhone({
+    required String uid,
+    required String phone,
+  }) async {
+    try {
+      await _firestore.collection('users').doc(uid).set({
+        'phone': phone.trim(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } on FirebaseException {
+      throw const AuthFailure(
+        'profile-update-failed',
+        'Could not save your phone number. Check your connection and retry.',
+      );
     }
   }
 

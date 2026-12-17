@@ -178,6 +178,16 @@ class _LoginScreenState extends State<LoginScreen> {
                             },
                       child: const Text('Create an account'),
                     ),
+                    TextButton.icon(
+                      onPressed: auth.isBusy
+                          ? null
+                          : () {
+                              Navigator.of(context)
+                                  .pushNamed(AppRoutes.riderSignup);
+                            },
+                      icon: const Icon(Icons.delivery_dining),
+                      label: const Text('Apply to deliver as a rider'),
+                    ),
                   ],
                 ),
               ),

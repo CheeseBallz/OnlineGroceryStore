@@ -96,7 +96,7 @@ void main() {
   );
 }
 
-class FakeAuthService implements AuthService {
+class FakeAuthService extends AuthService {
   static const String testUid = 'test-user';
 
   final _controller = StreamController<AuthUser?>.broadcast(sync: true);

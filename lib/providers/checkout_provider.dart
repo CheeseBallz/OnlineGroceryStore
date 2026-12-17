@@ -26,6 +26,10 @@ class CheckoutProvider extends ChangeNotifier {
   final Random _random = Random();
 
   String? _uid;
+  String _customerName = '';
+  String _customerPhone = '';
+  double? _deliveryLat;
+  double? _deliveryLng;
   String _deliveryAddress = '';
   String _billingAddress = '';
   bool _sameAsDelivery = false;
@@ -36,6 +40,10 @@ class CheckoutProvider extends ChangeNotifier {
   Order? _lastOrder;
   bool _disposed = false;
 
+  String get customerName => _customerName;
+  String get customerPhone => _customerPhone;
+  double? get deliveryLat => _deliveryLat;
+  double? get deliveryLng => _deliveryLng;
   String get deliveryAddress => _deliveryAddress;
   String get billingAddress => _billingAddress;
   bool get sameAsDelivery => _sameAsDelivery;
@@ -47,6 +55,47 @@ class CheckoutProvider extends ChangeNotifier {
 
   String get billingAddressForOrder =>
       _sameAsDelivery ? _deliveryAddress : _billingAddress;
+
+  double get distanceFee => _pricing.distanceFee(_distanceKm ?? 0);
+
+  double weightSurchargeFor(List<CartItem> items) =>
+      _pricing.weightSurcharge(_pricing.totalWeightKg(items));
+
+  double itemSurchargeFor(List<CartItem> items) =>
+      _pricing.itemSurcharge(items.length);
+
+  double deliveryFeeFor(List<CartItem> items) {
+    return _pricing.deliveryFee(
+      distanceKm: _distanceKm ?? 0,
+      totalWeightKg: _pricing.totalWeightKg(items),
+      lineCount: items.length,
+    );
+  }
+
+  double totalFor(List<CartItem> items) {
+    return PricingService.round2(
+      _pricing.subtotal(items) + deliveryFeeFor(items),
+    );
+  }
+
+  void setCustomer({required String name, required String phone}) {
+    _customerName = name.trim();
+    _customerPhone = phone.trim();
+    _notify();
+  }
+
+  void setDeliveryLocation({
+    required double lat,
+    required double lng,
+    required String address,
+    required double distanceKm,
+  }) {
+    _deliveryLat = lat;
+    _deliveryLng = lng;
+    _deliveryAddress = address.trim();
+    _distanceKm = distanceKm;
+    _notify();
+  }
 
   void setAddresses({required String delivery, required String billing}) {
     _deliveryAddress = delivery.trim();
@@ -95,6 +144,10 @@ class CheckoutProvider extends ChangeNotifier {
   }
 
   bool get _hasState =>
+      _customerName.isNotEmpty ||
+      _customerPhone.isNotEmpty ||
+      _deliveryLat != null ||
+      _deliveryLng != null ||
       _deliveryAddress.isNotEmpty ||
       _billingAddress.isNotEmpty ||
       _sameAsDelivery ||
@@ -111,6 +164,10 @@ class CheckoutProvider extends ChangeNotifier {
   }
 
   void _clearState() {
+    _customerName = '';
+    _customerPhone = '';
+    _deliveryLat = null;
+    _deliveryLng = null;
     _deliveryAddress = '';
     _billingAddress = '';
     _sameAsDelivery = false;
@@ -143,8 +200,19 @@ class CheckoutProvider extends ChangeNotifier {
       _notify();
       return null;
     }
+    if (_customerName.length < 2) {
+      _errorMessage = 'Please add your full name before checkout.';
+      _notify();
+      return null;
+    }
+    final digits = _customerPhone.replaceAll(RegExp(r'\D'), '');
+    if (digits.length < 10 || digits.length > 15) {
+      _errorMessage = 'Please add a valid phone number before checkout.';
+      _notify();
+      return null;
+    }
     if (_deliveryAddress.length < 5) {
-      _errorMessage = 'Please enter a valid delivery address.';
+      _errorMessage = 'Please choose a valid delivery location on the map.';
       _notify();
       return null;
     }
@@ -156,7 +224,15 @@ class CheckoutProvider extends ChangeNotifier {
     }
     final distance = _distanceKm;
     if (distance == null || !distance.isFinite || distance <= 0) {
-      _errorMessage = 'Please enter a distance greater than 0 km.';
+      _errorMessage = 'Please choose a delivery location so we can calculate '
+          'the road distance.';
+      _notify();
+      return null;
+    }
+    final lat = _deliveryLat;
+    final lng = _deliveryLng;
+    if (lat == null || lng == null) {
+      _errorMessage = 'Please choose your delivery location on the map.';
       _notify();
       return null;
     }
@@ -178,20 +254,34 @@ class CheckoutProvider extends ChangeNotifier {
           unit: item.product.unit,
           unitPrice: item.product.price,
           lineTotal: _pricing.lineTotal(item),
+          productId: item.product.id,
+          weightKg: item.weightKg,
         );
       }).toList();
 
+      final subtotal = _pricing.subtotal(items);
+      final fee = _pricing.deliveryFeeFor(
+        items: items,
+        distanceKm: distance,
+      );
       final order = Order(
         uid: uid,
         items: orderItems,
-        subtotal: _pricing.subtotal(items),
-        deliveryFee: _pricing.deliveryFee(),
-        total: _pricing.total(items),
+        subtotal: subtotal,
+        deliveryFee: fee,
+        total: PricingService.round2(subtotal + fee),
         paymentMethod: method!,
         deliveryAddress: _deliveryAddress,
         billingAddress: billing,
         distanceKm: distance,
         trackingId: _generateTrackingId(),
+        customerName: _customerName,
+        customerPhone: _customerPhone,
+        deliveryLat: lat,
+        deliveryLng: lng,
+        totalWeightKg: _pricing.totalWeightKg(items),
+        lineCount: items.length,
+        status: OrderStatuses.pending,
         createdAt: DateTime.now(),
       );
 

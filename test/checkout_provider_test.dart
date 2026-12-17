@@ -29,15 +29,21 @@ void main() {
   });
 
   void fillValidCheckout() {
+    checkout.setCustomer(name: 'Test Customer', phone: '03001234567');
+    checkout.setDeliveryLocation(
+      lat: 33.71,
+      lng: 73.02,
+      address: 'House 1, Street 2',
+      distanceKm: 7.5,
+    );
     checkout.setAddresses(
       delivery: 'House 1, Street 2',
       billing: 'Office 3, Street 4',
     );
-    checkout.setDistance(7.5);
     checkout.setPaymentMethod('card');
   }
 
-  test('builds and saves one locked order with flat fee and TRK id', () async {
+  test('builds and saves one pending order with calculated fee and TRK id', () async {
     cart.addItem(apple, 1.5);
     fillValidCheckout();
 
@@ -48,14 +54,20 @@ void main() {
 
     final saved = orderService.lastOrder!;
     expect(saved.uid, 'user-1');
-    expect(saved.status, 'locked');
+    expect(saved.status, OrderStatuses.pending);
     expect(saved.paymentMethod, 'card');
     expect(saved.subtotal, 300.0);
-    expect(saved.deliveryFee, 500.0);
-    expect(saved.total, 800.0);
+    expect(saved.deliveryFee, 200.0);
+    expect(saved.total, 500.0);
     expect(saved.distanceKm, 7.5);
     expect(saved.deliveryAddress, 'House 1, Street 2');
     expect(saved.billingAddress, 'Office 3, Street 4');
+    expect(saved.customerName, 'Test Customer');
+    expect(saved.customerPhone, '03001234567');
+    expect(saved.deliveryLat, 33.71);
+    expect(saved.deliveryLng, 73.02);
+    expect(saved.totalWeightKg, 1.5);
+    expect(saved.lineCount, 1);
     expect(saved.trackingId, matches(RegExp(r'^TRK\d{4}$')));
     expect(saved.items, hasLength(1));
     expect(saved.items.single.name, 'apple');
@@ -66,15 +78,23 @@ void main() {
 
   test('same-as-delivery copies the delivery address into billing', () async {
     cart.addItem(apple, 1);
+    checkout.setCustomer(name: 'Test Customer', phone: '03001234567');
+    checkout.setDeliveryLocation(
+      lat: 33.71,
+      lng: 73.02,
+      address: 'House 1, Street 2',
+      distanceKm: 2,
+    );
     checkout.setAddresses(delivery: 'House 1, Street 2', billing: '');
     checkout.setSameAsDelivery(true);
-    checkout.setDistance(2);
     checkout.setPaymentMethod('cod');
 
     final order = await checkout.placeOrder(cart.items);
 
     expect(order, isNotNull);
     expect(orderService.lastOrder!.billingAddress, 'House 1, Street 2');
+    expect(orderService.lastOrder!.deliveryFee, 100.0);
+    expect(orderService.lastOrder!.total, 300.0);
   });
 
   test(
@@ -94,26 +114,46 @@ void main() {
     },
   );
 
-  test(
-    'missing payment method is rejected before calling the service',
-    () async {
-      cart.addItem(apple, 1);
-      checkout.setAddresses(
-        delivery: 'House 1, Street 2',
-        billing: 'House 1, Street 2',
-      );
-      checkout.setDistance(2);
+  test('missing payment method is rejected before calling the service', () async {
+    cart.addItem(apple, 1);
+    checkout.setCustomer(name: 'Test Customer', phone: '03001234567');
+    checkout.setDeliveryLocation(
+      lat: 33.71,
+      lng: 73.02,
+      address: 'House 1, Street 2',
+      distanceKm: 2,
+    );
+    checkout.setAddresses(
+      delivery: 'House 1, Street 2',
+      billing: 'House 1, Street 2',
+    );
 
-      final order = await checkout.placeOrder(cart.items);
+    final order = await checkout.placeOrder(cart.items);
 
-      expect(order, isNull);
-      expect(checkout.errorMessage, contains('payment method'));
-      expect(orderService.calls, 0);
-    },
-  );
+    expect(order, isNull);
+    expect(checkout.errorMessage, contains('payment method'));
+    expect(orderService.calls, 0);
+  });
+
+  test('missing phone or map pin is rejected before calling the service', () async {
+    cart.addItem(apple, 1);
+    checkout.setCustomer(name: 'Test Customer', phone: '');
+    checkout.setAddresses(
+      delivery: 'House 1, Street 2',
+      billing: 'House 1, Street 2',
+    );
+    checkout.setDistance(2);
+    checkout.setPaymentMethod('cod');
+
+    final order = await checkout.placeOrder(cart.items);
+
+    expect(order, isNull);
+    expect(checkout.errorMessage, contains('phone number'));
+    expect(orderService.calls, 0);
+  });
 }
 
-class FakeOrderService implements OrderService {
+class FakeOrderService extends OrderService {
   Order? lastOrder;
   int calls = 0;
   bool shouldFail = false;

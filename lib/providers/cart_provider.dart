@@ -15,14 +15,13 @@ class CartProvider extends ChangeNotifier {
   List<CartItem> get items => List<CartItem>.unmodifiable(_items);
   bool get isEmpty => _items.isEmpty;
   int get itemCount => _items.length;
-
+  int get lineCount => _items.length;
   double get subtotal => _pricing.subtotal(_items);
-  double get deliveryFee => _pricing.deliveryFee();
-  double get total => _pricing.total(_items);
+  double get totalWeightKg => _pricing.totalWeightKg(_items);
 
   CartItem? itemFor(Product product) {
     for (final item in _items) {
-      if (item.product.name == product.name) {
+      if (_sameProduct(item.product, product)) {
         return item;
       }
     }
@@ -30,6 +29,13 @@ class CartProvider extends ChangeNotifier {
   }
 
   double lineTotal(CartItem item) => _pricing.lineTotal(item);
+
+  bool _sameProduct(Product a, Product b) {
+    if (a.id.isNotEmpty && b.id.isNotEmpty) {
+      return a.id == b.id;
+    }
+    return a.name == b.name;
+  }
 
   /// Adds a quantity to the matching line, or creates a new line.
   ///
@@ -48,7 +54,7 @@ class CartProvider extends ChangeNotifier {
     }
 
     final index = _items.indexWhere(
-      (item) => item.product.name == product.name,
+      (item) => _sameProduct(item.product, product),
     );
 
     if (index == -1) {
@@ -70,7 +76,7 @@ class CartProvider extends ChangeNotifier {
 
   void removeItem(Product product) {
     final index = _items.indexWhere(
-      (item) => item.product.name == product.name,
+      (item) => _sameProduct(item.product, product),
     );
     if (index == -1) {
       return;

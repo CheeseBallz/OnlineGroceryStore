@@ -2,56 +2,169 @@ rules_version = '2';
 
 // Online Grocery Store - Cloud Firestore security rules.
 //
-// Collections used by the app:
-//   users/{uid}        profile written at sign-up
-//   orders/{autoId}    one locked order document per checkout
-//   complaints/{autoId} support complaints / queries
+// Collections:
+//   users/{uid}          customer/rider profile
+//   roles/{uid}          admin/rider role (only admin writes)
+//   riderRequests/{uid}  rider application + approval state
+//   products/{id}        Firestore catalog
+//   orders/{id}          customer order + rider lifecycle
+//   complaints/{id}      support complaints
 //
-// Deploy with:  firebase deploy --only firestore
-// (or paste into Firebase Console -> Firestore Database -> Rules -> Publish)
+// Deploy from Firebase Console -> Firestore Database -> Rules, or with
+// `firebase deploy --only firestore:rules` after installing the CLI.
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function roleDoc(uid) {
+      return get(/databases/$(database)/documents/roles/$(uid)).data;
+    }
+
+    function hasRole(uid, roleName) {
+      return exists(/databases/$(database)/documents/roles/$(uid))
+        && roleDoc(uid).role == roleName
+        && roleDoc(uid).active == true;
+    }
+
+    function isAdmin() {
+      return signedIn() && hasRole(request.auth.uid, 'admin');
+    }
+
+    function isRider() {
+      return signedIn() && hasRole(request.auth.uid, 'rider');
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function changedOnly(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
     // ------------------------------------------------------------------
     // users/{uid}
-    // A signed-in user can read, create and update ONLY their own profile.
-    // Deletion is never allowed from the client.
+    // A user can read/update their own profile. Admins can read any profile.
     // ------------------------------------------------------------------
     match /users/{uid} {
-      allow read, create, update: if request.auth != null
-        && request.auth.uid == uid;
+      allow read: if isOwner(uid) || isAdmin();
+      allow create: if isOwner(uid);
+      allow update: if isOwner(uid) || isAdmin();
       allow delete: if false;
     }
 
     // ------------------------------------------------------------------
-    // orders/{orderId}
-    // Create: only a signed-in user, only for themselves, only as "locked".
-    // Read:   only the owner can read their own orders.
-    // Update/Delete: always denied -> a saved order can never be changed.
+    // roles/{uid}
+    // Readable by the owner and admins. Only an admin can write roles.
+    // The first admin is created manually in the Firebase Console.
     // ------------------------------------------------------------------
-    match /orders/{orderId} {
-      allow create: if request.auth != null
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.status == 'locked';
-      allow read: if request.auth != null
-        && resource.data.uid == request.auth.uid;
-      allow update, delete: if false;
+    match /roles/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create, update, delete: if isAdmin();
     }
 
     // ------------------------------------------------------------------
-    // complaints/{complaintId}
-    // Create: only a signed-in user, with their own uid, and text must be
-    //         a string of 1..100 characters.
-    // Read/Update/Delete: denied for all clients (no support-desk UI in scope).
+    // riderRequests/{uid}
+    // Riders create their own pending application. Admins approve/reject.
+    // A rejected rider may update their own application back to pending.
+    // ------------------------------------------------------------------
+    match /riderRequests/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create: if isOwner(uid)
+        && request.resource.data.status == 'pending'
+        && request.resource.data.name is string
+        && request.resource.data.email is string
+        && request.resource.data.phone is string
+        && request.resource.data.cnic is string
+        && request.resource.data.licenseNumber is string
+        && request.resource.data.vehicleNumber is string;
+      allow update: if isAdmin()
+        || (isOwner(uid)
+          && resource.data.status == 'rejected'
+          && request.resource.data.status == 'pending');
+      allow delete: if isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // products/{id}
+    // Signed-in customers can read active products. Admin can read all and
+    // write everything (including the hidden weightKg field).
+    // ------------------------------------------------------------------
+    match /products/{id} {
+      allow read: if signedIn()
+        && (resource.data.active == true || isAdmin());
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // orders/{id}
+    // Create: customer creates their own pending order.
+    // Read:   owner, admin, or a rider (pending pool / own assignment).
+    // Update: admin, or the assigned rider performing a valid transition.
+    // ------------------------------------------------------------------
+    match /orders/{orderId} {
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.riderId == null
+        && request.resource.data.items is list
+        && request.resource.data.subtotal >= 0
+        && request.resource.data.deliveryFee >= 0
+        && request.resource.data.total >= request.resource.data.subtotal;
+
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid)
+        || (isRider() && (
+          resource.data.status == 'pending'
+          || resource.data.riderId == request.auth.uid
+        ));
+
+      allow update: if isAdmin()
+        || (isRider()
+          && resource.data.status == 'pending'
+          && resource.data.riderId == null
+          && request.resource.data.status == 'assigned'
+          && request.resource.data.riderId == request.auth.uid
+          && (!resource.data.keys().hasAny(['blockedRiderIds'])
+            || !resource.data.blockedRiderIds.hasAny([request.auth.uid]))
+          && changedOnly([
+            'status', 'riderId', 'riderName', 'assignedAt', 'updatedAt'
+          ]))
+        || (isRider()
+          && resource.data.status == 'assigned'
+          && resource.data.riderId == request.auth.uid
+          && request.resource.data.status == 'pending'
+          && request.resource.data.riderId == null
+          && changedOnly([
+            'status', 'riderId', 'riderName', 'assignedAt',
+            'deliveryAttempts', 'blockedRiderIds', 'updatedAt'
+          ]))
+        || (isRider()
+          && resource.data.status == 'assigned'
+          && resource.data.riderId == request.auth.uid
+          && request.resource.data.status == 'delivered'
+          && changedOnly(['status', 'deliveredAt', 'updatedAt']));
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // complaints/{id}
+    // Customers create their own unresolved complaint. Admins read/resolve.
     // ------------------------------------------------------------------
     match /complaints/{complaintId} {
-      allow create: if request.auth != null
+      allow create: if signedIn()
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.text is string
         && request.resource.data.text.size() >= 1
-        && request.resource.data.text.size() <= 100;
-      allow read, update, delete: if false;
+        && request.resource.data.text.size() <= 100
+        && request.resource.data.resolved == false;
+      allow read, update: if isAdmin();
+      allow delete: if false;
     }
 
     // ------------------------------------------------------------------

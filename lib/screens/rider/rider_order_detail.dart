@@ -1,0 +1,267 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../models/order.dart';
+import '../../providers/auth_provider.dart';
+import '../../services/order_service.dart';
+import '../../widgets/order_details.dart';
+
+class RiderOrderDetailScreen extends StatefulWidget {
+  const RiderOrderDetailScreen({
+    super.key,
+    required this.order,
+    required this.canClaim,
+  });
+
+  final Order order;
+  final bool canClaim;
+
+  @override
+  State<RiderOrderDetailScreen> createState() => _RiderOrderDetailScreenState();
+}
+
+class _RiderOrderDetailScreenState extends State<RiderOrderDetailScreen> {
+  bool _busy = false;
+
+  Future<void> _claim() async {
+    final auth = context.read<AuthProvider>();
+    final uid = auth.user?.uid;
+    String? name;
+    try {
+      name = (await auth.fetchProfile())?.name;
+    } catch (_) {
+      name = null;
+    }
+    if (!mounted) {
+      return;
+    }
+    final riderName = name;
+    if (uid == null || riderName == null || riderName.isEmpty) {
+      _showMessage('Could not read your rider profile.');
+      return;
+    }
+    await _run(
+      () => context.read<OrderService>().claimOrder(
+        orderId: widget.order.id,
+        riderId: uid,
+        riderName: riderName,
+      ),
+      successMessage: 'Order accepted. Deliver it to the customer.',
+    );
+  }
+
+  Future<void> _deliver() async {
+    final uid = context.read<AuthProvider>().user?.uid;
+    if (uid == null) {
+      return;
+    }
+    await _run(
+      () => context.read<OrderService>().markDelivered(
+        orderId: widget.order.id,
+        riderId: uid,
+      ),
+      successMessage: 'Order marked delivered.',
+    );
+  }
+
+  Future<void> _unableToDeliver() async {
+    final uid = context.read<AuthProvider>().user?.uid;
+    if (uid == null) {
+      return;
+    }
+    String name = 'Rider';
+    try {
+      name = (await context.read<AuthProvider>().fetchProfile())?.name ?? name;
+    } catch (_) {
+      // Keep the fallback name; the attempt still records the rider ID.
+    }
+    if (!mounted) {
+      return;
+    }
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (_) => const _ReturnReasonDialog(),
+    );
+    if (reason == null || !mounted) {
+      return;
+    }
+    await _run(
+      () => context.read<OrderService>().returnOrder(
+        orderId: widget.order.id,
+        riderId: uid,
+        riderName: name,
+        reason: reason,
+      ),
+      successMessage:
+          'Order returned to the pending pool. Another rider can accept it.',
+    );
+  }
+
+  Future<void> _run(
+    Future<void> Function() action, {
+    required String successMessage,
+  }) async {
+    setState(() {
+      _busy = true;
+    });
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await action();
+      if (!mounted) {
+        return;
+      }
+      Navigator.of(context).pop();
+      messenger.showSnackBar(SnackBar(content: Text(successMessage)));
+    } on OrderFailure catch (failure) {
+      messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    } catch (_) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not update this order. Retry.')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+        });
+      }
+    }
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final order = widget.order;
+    final isAssigned =
+        order.status == OrderStatuses.assigned && order.riderId != null;
+    final terminal =
+        order.status == OrderStatuses.delivered ||
+        order.status == OrderStatuses.cancelled;
+
+    Widget? actions;
+    if (widget.canClaim && order.canBeClaimed) {
+      actions = FilledButton.icon(
+        onPressed: _busy ? null : _claim,
+        icon: _busy
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.check_circle_outline),
+        label: const Text('Accept order'),
+      );
+    } else if (isAssigned) {
+      actions = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FilledButton.icon(
+            onPressed: _busy ? null : _deliver,
+            icon: _busy
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.done_all),
+            label: const Text('Mark delivered'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _unableToDeliver,
+            icon: const Icon(Icons.report_outlined),
+            label: const Text('Unable to deliver'),
+          ),
+        ],
+      );
+    } else if (terminal) {
+      actions = const Text(
+        'This delivery is closed.',
+        textAlign: TextAlign.center,
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Order details')),
+      body: SafeArea(
+        child: OrderDetailsView(
+          order: order,
+          showInternal: true,
+          actions: actions,
+        ),
+      ),
+    );
+  }
+}
+
+class _ReturnReasonDialog extends StatefulWidget {
+  const _ReturnReasonDialog();
+
+  @override
+  State<_ReturnReasonDialog> createState() => _ReturnReasonDialogState();
+}
+
+class _ReturnReasonDialogState extends State<_ReturnReasonDialog> {
+  final _controller = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final reason = _controller.text.trim();
+    if (reason.length < 3) {
+      setState(() {
+        _error = 'Please enter a short reason.';
+      });
+      return;
+    }
+    Navigator.of(context).pop(reason);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Unable to deliver'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'The order returns to the pending pool and this attempt is '
+            'logged. You cannot accept it again.',
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            maxLines: 3,
+            maxLength: 160,
+            decoration: InputDecoration(
+              labelText: 'Reason',
+              hintText: 'Customer unavailable, wrong address...',
+              errorText: _error,
+              border: const OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('Return order'),
+        ),
+      ],
+    );
+  }
+}

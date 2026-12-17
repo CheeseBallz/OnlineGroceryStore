@@ -3,15 +3,114 @@
 This file records requirement changes made after the initial project brief. Later stages
 must follow the newest rules here, not the superseded ones.
 
-## 2026-12-16 — Pricing and loyalty changes
+## 2026-12-17 — Three-role expansion, Firestore catalog, ORS and hidden-weight pricing
+
+This entry supersedes the flat Rs. 500 delivery fee and the hardcoded 20-item catalog from
+2026-12-16. Loyalty points and discounts remain removed.
+
+| # | Module | Change | Supersedes |
+|---|---|---|---|
+| 1 | Roles | The app now has three roles in one Flutter app: **User/Customer**, **Admin** and **Rider**, routed by `AuthGate` from Firebase Auth + Firestore. Role documents live at `roles/{uid}` and **only admins write them**; access is watched live. | Single customer-only app with no role documents. |
+| 2 | Admin | **Admin is predefined only, never via signup.** The first admin Auth user and `roles/{uid}` (`role: "admin"`, `active: true`) are created manually in the Firebase Console. Normal signup never creates an admin. | Customer-only signup; no admin concept. |
+| 3 | Catalog | **Catalog moved from hardcoded Dart to Firestore `products/{id}`.** Product fields: `name`, `price`, `unit`, `category`, hidden `weightKg`, `active`. Admin can add/edit products, toggle active (soft delete), and seed the 20 starter products when empty. **No stock counts.** Customer queries read `active == true` only and require authentication. | Hardcoded 20-item `lib/data/catalog.dart` catalog and prices. |
+| 4 | Pricing | **Flat Rs. 500 delivery fee removed.** Delivery fee is now ORS road distance + hidden weight surcharge + hidden distinct-line surcharge. Customer UI shows only the final delivery fee, not the breakdown or hidden weights. | 2026-12-16 flat `deliveryFee = 500.00` and distance only as shipment information. |
+| 5 | Shipment / Map | Checkout now selects the delivery location with an **OpenStreetMap pin** (`flutter_map`). Confirming the pin calls **ORS reverse geocoding** to prefill an editable address and **ORS driving directions** from the fixed store location for road distance. If routing fails, checkout is **blocked** and offers **Retry**; no fee is guessed. Store location fixed at `33.713806, 73.024694` (33°42'49.7"N, 73°01'28.9"E). | Manual numeric distance entry; no map, reverse geocoding or route failure gate. |
+| 6 | Account / Profile | Customer signup/login remains normal. **Phone can be added/edited later in Profile, but is required before checkout** and is saved to the profile when continuing to the bill. | No phone field requirement. |
+| 7 | Orders | Orders now use lifecycle statuses **`pending`, `assigned`, `delivered`, `cancelled`** instead of `locked`. Customers have **My Orders** with live status and live detail. Assigned rider **name is visible** to the customer; rider phone is never stored or shown. | Order written once as `status: "locked"`, no customer order history. |
+| 8 | Rider | **Rider self-signup from the login screen.** Fields: name, email, phone, password, CNIC, license number, vehicle number. **No rider photo.** Rider is pending until admin approval; rejected riders can edit and reapply; approved riders cannot edit CNIC/license/vehicle. | No rider role or application flow. |
+| 9 | Rider panel | Riders see unassigned orders with full details. **First rider atomically claims** an order via a Firestore transaction. Rider can mark delivered or mark **unable to deliver** with a required reason; returning an order sets it back to `pending`, logs a delivery attempt and blocks that rider from reaccepting it. Rider sees assigned/delivered history. | No rider panel, claiming or delivery attempts. |
+| 10 | Admin panel | Admin can manage products, view/approve/reject rider applications, view approved riders (enable/disable, send password-reset email), view all orders (assign/reassign approved active rider, unassign, cancel), and view/filter complaints and mark them resolved. | No admin panel or management tools. |
+| 11 | Security rules | `firestore.rules` rewritten for all collections, role checks via `roles/{uid}`, admin-only role writes, authenticated active-product reads, rider claim/return/deliver transitions, blocked-rider checks, and complaints admin read/update. **No Cloud Functions or paid plan.** Rules verify ownership/roles/statuses/transitions but do not recompute fee arithmetic (totals remain client-side by design). | Customer-only rules with locked-order immutability and no roles/catalog/rider/admin access. |
+
+### Updated pricing formula
+
+```
+subtotal = Σ(unitPrice × quantity)
+
+distanceFee:
+  road distance <= 5 km   -> Rs. 100
+  road distance <= 10 km  -> Rs. 200
+  road distance > 10 km   -> Rs. 300
+
+weightSurcharge (total kg = Σ(product.weightKg × quantity)):
+  total weight <= 5 kg    -> Rs. 0
+  total weight <= 10 kg   -> Rs. 50
+  total weight > 10 kg    -> Rs. 100
+
+itemSurcharge (distinct cart lines after duplicate merge):
+  lines <= 2              -> Rs. 0
+  lines <= 5              -> Rs. 25
+  lines > 5               -> Rs. 50
+
+deliveryFee = distanceFee + weightSurcharge + itemSurcharge
+total       = roundTo2Decimals(subtotal + deliveryFee)
+```
+
+`PricingService` remains the single pure-Dart source of truth for cart, bill summary and
+the saved order.
+
+### Scope boundaries recorded
+
+- **COD + simulated card only.** Card number/PIN/CVV are validated and discarded, never
+  stored or sent; only `paymentMethod` (`cod` or `card`) is saved. No payment gateway.
+- **Product photos and rider photo are out of scope.**
+- **Billing address keeps same-as-delivery option**; when unchecked, a separate billing
+  address is required.
+- **Hidden weight is admin-editable** per product (`weightKg`). It is hidden from customer
+  UI only; authenticated clients can technically read product documents containing it.
+- **Customer sees only the final delivery fee** on the bill/order screens; hidden weight
+  and item-count breakdowns are not displayed to customers.
+- **No stock counts** on products; hiding is via `active: false` (soft delete).
+- **Old v1 orders are not migrated.** Existing orders with `status: "locked"` remain
+  readable by their owner/admin but do not enter the rider pending pool.
+- **ORS key is supplied at run time** via `--dart-define=ORS_API_KEY=<key>` and is not
+  committed; it must be rotated after the demo.
+
+### Assumptions recorded
+
+- Roles are stored at `roles/{uid}` with `role` and `active`; rider applications and
+  approval/disable state are stored at `riderRequests/{uid}`.
+- `blockedRiderIds` plus `deliveryAttempts` on the order are used for the return/block
+  flow, and both rules and the transactional claim check enforce that a blocked rider
+  cannot reaccept the same order.
+- Admin assignment only offers approved riders with `active == true`.
+- Rider applications are sorted client-side; no composite Firestore indexes are required.
+- Store coordinates are fixed in `lib/config/app_config.dart` and are not editable in the
+  app.
+- Checkout keeps the three-step flow: delivery details (phone, map/address, billing) →
+  bill summary → payment.
+- `flutter analyze` is clean and `flutter test` passes **63 tests** (including new pricing
+  tiers, rider/admin order lifecycle, and role application/approval/reapply/disable
+  tests). Rules compiled and were deployed to `onlicerystore-7862c` on 2026-12-17.
+- Physical Android device testing is still required; the preparation workspace has no
+  Android SDK/Java toolchain.
+
+### Unchanged from 2026-12-16
+
+- Loyalty points and discount remain removed entirely.
+- Email/password Firebase Auth + Firestore backend.
+- Checkout bill → payment → place order flow; cart cleared only after a successful write.
+- `TRK####` visible tracking ID; order document uses an auto-ID; server timestamps.
+- No payment method selected by default.
+- Complaint text 1–100 characters; FAQ and local-only rating thank-you remain in Support.
+- Generic password-recovery message and client-side login cooldown behavior.
+- `PricingService` remains the single source of truth for money calculations.
+
+---
+
+## 2026-12-16 — Pricing and loyalty changes (historical; flat fee superseded on 2026-12-17)
+
+> **Superseded note:** Item 3 below (flat Rs. 500 delivery fee) was replaced on 2026-12-17
+> by ORS road distance + weight surcharge + item surcharge. Items 1–2 (loyalty and
+> discount removal) still apply.
 
 | # | Module | Change | Supersedes |
 |---|---|---|---|
 | 1 | Cart | **Loyalty points removed entirely.** No +5 per new line, no -5 on remove, no points display, no reset after an order. | Initial rule "loyalty points: display only; +5 per NEW cart line, -5 on removing a line; reset to 0 after a successful order." |
 | 2 | Billing | **Discount removed entirely.** No 2.5% discount over Rs. 1000, no discount line in the bill summary, no discount field in the saved order. | Initial pricing pipeline discount rule and the FAQ note "discount is 2.5% above Rs.1000". |
-| 3 | Shipment | **Distance-based delivery fee removed.** Every order has a **flat delivery fee of Rs. 500.00**, regardless of distance. | Initial fee rule: ≤5 km Rs.100, ≤10 km Rs.200, >10 km Rs.300. |
+| 3 | Shipment | **Distance-based delivery fee removed.** Every order had a **flat delivery fee of Rs. 500.00**, regardless of distance. *(Superseded 2026-12-17.)* | Initial fee rule: ≤5 km Rs.100, ≤10 km Rs.200, >10 km Rs.300. |
 
-### Updated pricing formula
+### Pricing formula at that time
 
 ```
 subtotal    = Σ(unitPrice × quantity)          // double
@@ -19,31 +118,12 @@ deliveryFee = 500.00                            // flat, constant
 total       = roundTo2Decimals(subtotal + deliveryFee)
 ```
 
-`PricingService` remains the single source of truth for cart, bill summary and the saved
-order.
+### Assumptions recorded at that time
 
-### Assumptions recorded
-
-- **Distance is still collected** in checkout (a number > 0 km) and saved in the order as
-  `distanceKm` (shipment record), even though it no longer affects the fee. The initial
-  flow and Firestore schema required this field; only the fee calculation changed.
-- The order document no longer contains a `discount` field.
-- The loyalty point state is removed from `CartProvider` (not just hidden in the UI).
-- Tests that were planned around the old rules are dropped or rewritten:
-  - no discount boundary tests (Rs. 1000 / 1000.01);
-  - no delivery-fee distance boundary tests (5 / 5.01 / 10 / 10.01 km);
-  - no loyalty +5/-5/floor/reset tests.
-- Delivery fee is a fixed Rs. 500, so `PricingService.deliveryFee` takes no distance
-  parameter; `PricingService` tests verify the flat fee and total rounding instead.
-- FAQ: the old "2.5% discount above Rs. 1000" note is replaced by a note that delivery is a
-  flat Rs. 500.
-- Order success and cart screens contain no loyalty-points text.
-
-### Unchanged
-
-- 20-item hardcoded catalog and prices.
-- Email/password Firebase Auth + Firestore backend.
-- Order flow: address(es) + distance → bill summary → payment → place order.
-- Orders saved once as `status: "locked"`; cleared cart only after a successful write.
-- Complaint max 100 chars, FAQ, rating thank-you.
-- All security rules (no fields removed from the collections that the rules check).
+- Distance was collected in checkout and saved as `distanceKm` even though it did not
+  affect the fee.
+- The order document no longer contained a `discount` field.
+- Loyalty point state was removed from `CartProvider`.
+- Delivery fee was fixed, so `PricingService.deliveryFee` took no distance parameter.
+- Orders were saved once as `status: "locked"`; this was replaced by lifecycle statuses
+  on 2026-12-17.

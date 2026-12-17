@@ -5,13 +5,18 @@ class UserProfile {
   const UserProfile({
     required this.name,
     required this.email,
-    required this.username,
+    this.username = '',
+    this.phone = '',
     this.createdAt,
   });
 
   final String name;
   final String email;
   final String username;
+
+  /// Required before checkout; may be added later from the profile.
+  final String phone;
+
   final DateTime? createdAt;
 
   factory UserProfile.fromMap(Map<String, dynamic> map) {
@@ -20,11 +25,17 @@ class UserProfile {
       name: map['name'] as String? ?? '',
       email: map['email'] as String? ?? '',
       username: map['username'] as String? ?? '',
+      phone: map['phone'] as String? ?? '',
       createdAt: createdAtValue is Timestamp ? createdAtValue.toDate() : null,
     );
   }
 
   Map<String, dynamic> toMap() {
-    return {'name': name, 'email': email, 'username': username};
+    return {
+      'name': name,
+      'email': email,
+      'username': username,
+      'phone': phone,
+    };
   }
 }

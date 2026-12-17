@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../models/complaint.dart';
+
 /// Friendly failure raised by a [ComplaintService].
 class ComplaintFailure implements Exception {
   const ComplaintFailure(this.message);
@@ -19,13 +21,21 @@ abstract class ComplaintService {
     required String text,
     Duration timeout = const Duration(seconds: 15),
   });
+
+  Stream<List<Complaint>> watchAllComplaints() =>
+      const Stream<List<Complaint>>.empty();
+
+  Future<void> markResolved(String id) => throw UnimplementedError();
 }
 
-/// Writes one auto-ID document to the `complaints` collection.
+/// Firestore implementation at `complaints/{autoId}`.
 class FirestoreComplaintService implements ComplaintService {
   FirestoreComplaintService(this._firestore);
 
   final FirebaseFirestore _firestore;
+
+  CollectionReference<Map<String, dynamic>> get _complaints =>
+      _firestore.collection('complaints');
 
   @override
   Future<void> submitComplaint({
@@ -34,11 +44,11 @@ class FirestoreComplaintService implements ComplaintService {
     Duration timeout = const Duration(seconds: 15),
   }) async {
     try {
-      await _firestore
-          .collection('complaints')
+      await _complaints
           .add({
             'uid': uid,
             'text': text,
+            'resolved': false,
             'createdAt': FieldValue.serverTimestamp(),
           })
           .timeout(timeout);
@@ -61,6 +71,52 @@ class FirestoreComplaintService implements ComplaintService {
             'Could not submit your complaint. Please try again.',
           );
       }
+    }
+  }
+
+  @override
+  Stream<List<Complaint>> watchAllComplaints() {
+    return _complaints.snapshots().map((snapshot) {
+      final complaints = snapshot.docs
+          .map((doc) => Complaint.fromMap(doc.id, doc.data()))
+          .toList();
+      complaints.sort((a, b) {
+        if (a.resolved != b.resolved) {
+          return a.resolved ? 1 : -1;
+        }
+        final aDate = a.createdAt;
+        final bDate = b.createdAt;
+        if (aDate == null && bDate == null) {
+          return 0;
+        }
+        if (aDate == null) {
+          return 1;
+        }
+        if (bDate == null) {
+          return -1;
+        }
+        return bDate.compareTo(aDate);
+      });
+      return complaints;
+    });
+  }
+
+  @override
+  Future<void> markResolved(String id) async {
+    try {
+      await _complaints.doc(id).set({
+        'resolved': true,
+        'resolvedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } on FirebaseException catch (error) {
+      if (error.code == 'permission-denied') {
+        throw const ComplaintFailure(
+          'Only an admin can resolve complaints.',
+        );
+      }
+      throw const ComplaintFailure(
+        'Could not mark this complaint resolved. Please retry.',
+      );
     }
   }
 }

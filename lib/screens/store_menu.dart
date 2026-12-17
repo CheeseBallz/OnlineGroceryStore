@@ -44,7 +44,7 @@ class StoreMenuScreen extends StatelessWidget {
                       ? 'Empty'
                       : '${cart.itemCount} '
                             '${cart.itemCount == 1 ? 'line' : 'lines'} - '
-                            '${formatMoney(cart.total)}',
+                            '${formatMoney(cart.subtotal)} subtotal',
                 ),
               ),
             ),
@@ -65,7 +65,7 @@ class StoreMenuScreen extends StatelessWidget {
                   ListTile(
                     leading: const Icon(Icons.list_alt),
                     title: const Text('Add from Menu'),
-                    subtitle: const Text('Browse all 20 catalog items'),
+                    subtitle: const Text('Browse all catalog items'),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () {
                       Navigator.of(context).pushNamed(AppRoutes.menuAdd);
