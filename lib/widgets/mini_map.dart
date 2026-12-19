@@ -32,6 +32,7 @@ class MiniMap extends StatelessWidget {
     AppConfig.storeLng,
   );
 
+  /// Ignores null, non-finite, or default (0, 0) coordinates.
   bool _hasDestination(LatLng? point) {
     if (point == null) {
       return false;

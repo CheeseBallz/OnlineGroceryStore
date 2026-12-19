@@ -42,6 +42,7 @@ class ProductImage extends StatelessWidget {
         child: Container(
           width: resolvedWidth,
           height: resolvedHeight,
+          padding: padding > 0 ? EdgeInsets.all(padding) : null,
           color: background ?? const Color(0xFFF7F9F4),
           child: Image.network(
             url,

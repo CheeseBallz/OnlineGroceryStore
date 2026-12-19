@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
-/// Lightweight staggered entrance: fades in while sliding up a few pixels.
+/// Lightweight staggered entrance: fades in while sliding up by [offsetY]
+/// logical pixels.
 ///
 /// Honours the platform's reduce-motion preference.
 class FadeSlideIn extends StatefulWidget {
@@ -25,7 +28,7 @@ class _FadeSlideInState extends State<FadeSlideIn>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final CurvedAnimation _curve;
-  late final Animation<Offset> _slide;
+  Timer? _delayTimer;
   bool _started = false;
 
   @override
@@ -33,10 +36,6 @@ class _FadeSlideInState extends State<FadeSlideIn>
     super.initState();
     _controller = AnimationController(vsync: this, duration: widget.duration);
     _curve = CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic);
-    _slide = Tween<Offset>(
-      begin: Offset(0, widget.offsetY),
-      end: Offset.zero,
-    ).animate(_curve);
   }
 
   @override
@@ -53,7 +52,7 @@ class _FadeSlideInState extends State<FadeSlideIn>
       return;
     }
     if (widget.delay > Duration.zero) {
-      Future<void>.delayed(widget.delay).then((_) {
+      _delayTimer = Timer(widget.delay, () {
         if (mounted) {
           _controller.forward();
         }
@@ -65,6 +64,7 @@ class _FadeSlideInState extends State<FadeSlideIn>
 
   @override
   void dispose() {
+    _delayTimer?.cancel();
     _curve.dispose();
     _controller.dispose();
     super.dispose();
@@ -72,9 +72,19 @@ class _FadeSlideInState extends State<FadeSlideIn>
 
   @override
   Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: _curve,
-      child: SlideTransition(position: _slide, child: widget.child),
+    return AnimatedBuilder(
+      animation: _curve,
+      child: widget.child,
+      builder: (context, child) {
+        final progress = _curve.value;
+        return Opacity(
+          opacity: progress.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(0, widget.offsetY * (1 - progress)),
+            child: child,
+          ),
+        );
+      },
     );
   }
 }

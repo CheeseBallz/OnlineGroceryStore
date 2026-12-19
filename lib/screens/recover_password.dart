@@ -8,6 +8,7 @@ import '../widgets/app_card.dart';
 import '../widgets/gradient_app_bar.dart';
 import '../widgets/gradient_button.dart';
 
+/// Sends a password reset email without revealing whether the account exists.
 class RecoverPasswordScreen extends StatefulWidget {
   const RecoverPasswordScreen({super.key});
 
@@ -25,6 +26,7 @@ class _RecoverPasswordScreenState extends State<RecoverPasswordScreen> {
     super.dispose();
   }
 
+  /// Requests a reset link and shows a generic confirmation message.
   Future<void> _submit() async {
     if (_formKey.currentState?.validate() != true) {
       return;

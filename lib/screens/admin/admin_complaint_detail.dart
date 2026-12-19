@@ -6,6 +6,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/complaint.dart';
+import '../../services/auth_service.dart';
 import '../../services/complaint_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/formatters.dart';
@@ -19,10 +20,12 @@ class AdminComplaintDetailScreen extends StatefulWidget {
     super.key,
     required this.complaint,
     required this.number,
+    this.customerEmail,
   });
 
   final Complaint complaint;
   final int number;
+  final String? customerEmail;
 
   @override
   State<AdminComplaintDetailScreen> createState() =>
@@ -35,6 +38,7 @@ class _AdminComplaintDetailScreenState
   late Complaint _complaint;
   late bool _resolved;
   DateTime? _resolvedAt;
+  String? _customerEmail;
   StreamSubscription<Complaint?>? _complaintSubscription;
 
   @override
@@ -43,6 +47,11 @@ class _AdminComplaintDetailScreenState
     _complaint = widget.complaint;
     _resolved = widget.complaint.resolved;
     _resolvedAt = widget.complaint.resolvedAt;
+    final initialEmail = widget.customerEmail?.trim() ?? '';
+    _customerEmail = initialEmail.isEmpty ? null : initialEmail;
+    if (_customerEmail == null) {
+      unawaited(_loadCustomerEmail(widget.complaint.uid));
+    }
     _complaintSubscription = context
         .read<ComplaintService>()
         .watchComplaint(widget.complaint.id)
@@ -70,6 +79,25 @@ class _AdminComplaintDetailScreenState
     super.dispose();
   }
 
+  Future<void> _loadCustomerEmail(String uid) async {
+    final cleanUid = uid.trim();
+    if (cleanUid.isEmpty) {
+      return;
+    }
+    try {
+      final profile = await context.read<AuthService>().fetchProfile(cleanUid);
+      final email = profile?.email.trim() ?? '';
+      if (email.isNotEmpty && mounted) {
+        setState(() {
+          _customerEmail = email;
+        });
+      }
+    } catch (_) {
+      // Keep the UID fallback if the profile lookup fails.
+    }
+  }
+
+  /// Marks the complaint resolved and updates the screen immediately.
   Future<void> _markResolved() async {
     if (_resolving || _resolved) {
       return;
@@ -135,11 +163,13 @@ class _AdminComplaintDetailScreenState
   Widget build(BuildContext context) {
     final complaint = _complaint;
     final code = complaint.displayCode(widget.number);
-    final customerUid = complaint.uid.trim();
+    final email = _customerEmail?.trim() ?? '';
+    final customerIdentifier = email.isNotEmpty ? email : complaint.uid.trim();
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: GradientAppBar(
-        title: 'Complaint $code',
+        title: 'Complaint details',
+        subtitle: code,
         actions: [
           IconButton(
             tooltip: 'Copy ticket code',
@@ -152,11 +182,11 @@ class _AdminComplaintDetailScreenState
             ),
           ),
           IconButton(
-            tooltip: 'Copy customer UID',
-            onPressed: customerUid.isEmpty
+            tooltip: 'Copy customer email',
+            onPressed: customerIdentifier.isEmpty
                 ? null
-                : () => _copy(customerUid, 'Customer UID copied.'),
-            icon: const Icon(Icons.person_outline_rounded, color: Colors.white),
+                : () => _copy(customerIdentifier, 'Customer email copied.'),
+            icon: const Icon(Icons.email_outlined, color: Colors.white),
           ),
         ],
       ),
@@ -181,40 +211,44 @@ class _AdminComplaintDetailScreenState
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          gradient: AppColors.ctaGradient,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Text(
-                          code,
-                          style: GoogleFonts.poppins(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            gradient: AppColors.ctaGradient,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            code,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.poppins(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
                       ),
                       const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Complaint $code',
-                          style: GoogleFonts.poppins(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.charcoal,
-                          ),
-                        ),
-                      ),
                       _StatusChip(resolved: _resolved),
                     ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Complaint $code',
+                    style: GoogleFonts.poppins(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.charcoal,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
                   Text(
                     'Complaint message',
                     style: GoogleFonts.inter(
@@ -242,9 +276,11 @@ class _AdminComplaintDetailScreenState
               child: Column(
                 children: [
                   _DetailRow(
-                    icon: Icons.person_outline_rounded,
-                    label: 'Customer UID',
-                    value: complaint.uid.isEmpty ? '—' : complaint.uid,
+                    icon: Icons.email_outlined,
+                    label: 'Customer email',
+                    value: customerIdentifier.isEmpty
+                        ? '—'
+                        : customerIdentifier,
                   ),
                   const Divider(height: 22, color: AppColors.border),
                   _DetailRow(

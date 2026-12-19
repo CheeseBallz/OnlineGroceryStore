@@ -27,6 +27,7 @@ class ProductDetailScreen extends StatefulWidget {
 class _ProductDetailScreenState extends State<ProductDetailScreen> {
   double? _quantity;
 
+  /// Adds the selected quantity to the cart and shows confirmation feedback.
   void _addToCart(double existingQuantity) {
     final qty = _quantity;
     if (qty == null) {
@@ -49,7 +50,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     messenger.showSnackBar(
       SnackBar(
         content: Text(
-          'Added ${formatQuantity(qty)} ${product.unit} of ${product.name} to the cart.',
+          'Added ${formatQuantityWithUnit(qty, product.unit)} of '
+          '${product.name} to the cart.',
         ),
       ),
     );
@@ -330,7 +332,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                               borderRadius: BorderRadius.circular(20),
                             ),
                             child: Text(
-                              'In cart: ${formatQuantity(existingQuantity)} ${product.unit}',
+                              'In cart: ${formatQuantityWithUnit(existingQuantity, product.unit)}',
                               style: GoogleFonts.inter(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w600,
@@ -350,7 +352,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                           borderRadius: BorderRadius.circular(18),
                         ),
                         child: Text(
-                          'You already have the maximum quantity (100 ${product.unit}) of this item in your cart.',
+                          'You already have the maximum quantity '
+                          '(${formatQuantityWithUnit(100, product.unit)}) of '
+                          'this item in your cart.',
                           style: GoogleFonts.inter(
                             fontSize: 12.5,
                             height: 1.4,

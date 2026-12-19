@@ -55,6 +55,26 @@ void main() {
     return snapshot.data()!;
   }
 
+  Future<void> setRiderStatus(
+    String riderId, {
+    String status = 'approved',
+    bool active = true,
+    bool isOnline = true,
+    String role = 'rider',
+    bool roleActive = true,
+  }) async {
+    await firestore.collection('riderRequests').doc(riderId).set({
+      'name': 'Rider One',
+      'status': status,
+      'active': active,
+      'isOnline': isOnline,
+    });
+    await firestore.collection('roles').doc(riderId).set({
+      'role': role,
+      'active': roleActive,
+    });
+  }
+
   test('writes exactly one pending order with a server timestamp', () async {
     await service.placeOrder(order: buildOrder());
 
@@ -366,8 +386,59 @@ void main() {
     );
   });
 
+  test(
+    'admin assignment rejects an offline rider without changing the order',
+    () async {
+      final orderId = await placeTestOrder();
+      await setRiderStatus('rider-1', isOnline: false);
+
+      await expectLater(
+        service.adminAssignOrder(
+          orderId: orderId,
+          riderId: 'rider-1',
+          riderName: 'Rider One',
+        ),
+        throwsA(
+          isA<OrderFailure>().having(
+            (failure) => failure.message,
+            'message',
+            contains('offline'),
+          ),
+        ),
+      );
+
+      var data = await orderData(orderId);
+      expect(data['status'], OrderStatuses.pending);
+      expect(data['riderId'], isNull);
+      expect(
+        (await firestore.collection('orderPool').doc(orderId).get()).exists,
+        isTrue,
+      );
+
+      await setRiderStatus('rider-1', status: 'pending');
+      await expectLater(
+        service.adminAssignOrder(
+          orderId: orderId,
+          riderId: 'rider-1',
+          riderName: 'Rider One',
+        ),
+        throwsA(
+          isA<OrderFailure>().having(
+            (failure) => failure.message,
+            'message',
+            contains('no longer approved and active'),
+          ),
+        ),
+      );
+      data = await orderData(orderId);
+      expect(data['status'], OrderStatuses.pending);
+      expect(data['riderId'], isNull);
+    },
+  );
+
   test('admin can assign, unassign and cancel an order', () async {
     final orderId = await placeTestOrder();
+    await setRiderStatus('rider-1');
 
     await service.adminAssignOrder(
       orderId: orderId,

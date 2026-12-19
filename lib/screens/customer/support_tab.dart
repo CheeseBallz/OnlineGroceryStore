@@ -63,6 +63,7 @@ class _SupportTabState extends State<SupportTab> {
   String? _complaintsUid;
   Stream<List<Complaint>>? _complaintsStream;
 
+  // Creates the complaint stream only once per signed-in user.
   Stream<List<Complaint>>? _streamForUid(String? uid) {
     if (uid == null) {
       return null;

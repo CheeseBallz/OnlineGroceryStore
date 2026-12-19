@@ -556,7 +556,7 @@ class _NotificationCard extends StatelessWidget {
         final subtitle = switch (state) {
           NotificationPermissionState.granted =>
             registered
-                ? "On — we'll alert you when a rider accepts your order."
+                ? 'Sends alert when a rider accepts your order.'
                 : 'Allowed, but this device is not registered yet. Tap Retry.',
           NotificationPermissionState.denied =>
             'Off — tap Turn on to allow order alert notifications.',

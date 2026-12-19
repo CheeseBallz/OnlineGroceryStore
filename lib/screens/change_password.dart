@@ -8,6 +8,7 @@ import '../widgets/app_card.dart';
 import '../widgets/gradient_app_bar.dart';
 import '../widgets/gradient_button.dart';
 
+/// Lets a signed-in user update their password after confirming the old one.
 class ChangePasswordScreen extends StatefulWidget {
   const ChangePasswordScreen({super.key});
 
@@ -20,6 +21,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
   final _oldPasswordController = TextEditingController();
   final _newPasswordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
+  // Password visibility toggles.
   bool _obscureOld = true;
   bool _obscureNew = true;
   bool _obscureConfirm = true;
@@ -32,6 +34,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
     super.dispose();
   }
 
+  /// Validates the form, re-authenticates with the old password, and updates it.
   Future<void> _submit() async {
     if (_formKey.currentState?.validate() != true) {
       return;

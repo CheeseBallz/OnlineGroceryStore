@@ -160,24 +160,30 @@ class AuthProvider extends ChangeNotifier {
       _notify();
       return true;
     } on AuthFailure catch (failure) {
-      _failedAttempts++;
       _errorMessage = failure.message;
-      if (_failedAttempts >= maxLoginAttempts) {
-        _startCooldown();
+      // Don't lock users out because of transient network/service issues.
+      if (_countsTowardCooldown(failure.code)) {
+        _failedAttempts++;
+        if (_failedAttempts >= maxLoginAttempts) {
+          _startCooldown();
+        }
       }
       _isBusy = false;
       _notify();
       return false;
     } catch (_) {
-      _failedAttempts++;
       _errorMessage = 'Could not sign in. Please try again.';
-      if (_failedAttempts >= maxLoginAttempts) {
-        _startCooldown();
-      }
       _isBusy = false;
       _notify();
       return false;
     }
+  }
+
+  bool _countsTowardCooldown(String code) {
+    return code != 'network-request-failed' &&
+        code != 'unavailable' &&
+        code != 'operation-not-allowed' &&
+        code != 'auth-error';
   }
 
   Future<bool> signUp({

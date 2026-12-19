@@ -26,9 +26,9 @@ import 'support_tab.dart';
 ///
 /// Horizontal swipes across the main pages stay in sync with the floating
 /// navigation pill. The dedicated Shop page is an overlay page inside the
-/// shell (index [shopPage]) so it still shows the bottom navigation and can
-/// be reached from Home, the Orders/Cart empty states and the legacy `/store`
-/// routes.
+/// shell (index [shopPage]) so its floating cart bar can use the full screen
+/// while the bottom navigation is hidden. It can be reached from Home, the
+/// Orders/Cart empty states and the legacy `/store` routes.
 class CustomerShell extends StatefulWidget {
   const CustomerShell({super.key, this.initialIndex = 0});
 
@@ -120,6 +120,7 @@ class _CustomerShellState extends State<CustomerShell>
     }
   }
 
+  /// Jumps back to the root shell's Orders tab when a notification is tapped.
   void _handleOrderOpenRequest(String orderId) {
     final id = orderId.trim();
     if (id.isEmpty || !mounted) {
@@ -191,6 +192,7 @@ class _CustomerShellState extends State<CustomerShell>
     _selectTab(CustomerShell._requestedTab);
   }
 
+  /// Fetches the user profile while ignoring stale responses from older calls.
   Future<void> _loadProfile({bool showLoading = true}) async {
     final auth = context.read<AuthProvider>();
     final requestId = ++_profileRequestId;
@@ -322,6 +324,7 @@ class _CustomerShellState extends State<CustomerShell>
     }
   }
 
+  /// Switches tabs and keeps the PageView synced with the overlay Shop page.
   void _selectTab(int index) {
     final target = index.clamp(CustomerShell.homeTab, CustomerShell.shopPage);
     if (target == _index) {
@@ -437,6 +440,7 @@ class _CustomerShellState extends State<CustomerShell>
 
   @override
   Widget build(BuildContext context) {
+    final isShop = _index == CustomerShell.shopPage;
     return PopScope(
       canPop: _index == CustomerShell.homeTab,
       onPopInvokedWithResult: (didPop, _) {
@@ -446,7 +450,7 @@ class _CustomerShellState extends State<CustomerShell>
       },
       child: Scaffold(
         backgroundColor: AppColors.background,
-        extendBody: true,
+        extendBody: !isShop,
         body: IndexedStack(
           index: _index == CustomerShell.shopPage ? 1 : 0,
           children: [
@@ -484,10 +488,9 @@ class _CustomerShellState extends State<CustomerShell>
             ),
           ],
         ),
-        bottomNavigationBar: _CustomerBottomNav(
-          index: _index,
-          onSelect: _selectTab,
-        ),
+        bottomNavigationBar: isShop
+            ? null
+            : _CustomerBottomNav(index: _index, onSelect: _selectTab),
       ),
     );
   }

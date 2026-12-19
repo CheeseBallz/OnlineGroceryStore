@@ -25,6 +25,9 @@ abstract class CatalogService {
   Future<void> updateProduct(Product product);
 
   Future<void> setActive(String id, bool active);
+
+  /// Permanently removes a product document. Past orders keep item snapshots.
+  Future<void> deleteProduct(String id) => throw UnimplementedError();
 }
 
 /// Firestore implementation at `products/{id}`.
@@ -166,6 +169,18 @@ class FirestoreCatalogService implements CatalogService {
       throw CatalogFailure(
         _message(error, 'Could not change the product status.'),
       );
+    }
+  }
+
+  @override
+  Future<void> deleteProduct(String id) async {
+    if (id.trim().isEmpty) {
+      throw const CatalogFailure('This product has no Firestore ID.');
+    }
+    try {
+      await _products.doc(id).delete();
+    } on FirebaseException catch (error) {
+      throw CatalogFailure(_message(error, 'Could not delete the product.'));
     }
   }
 

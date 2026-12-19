@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/complaint.dart';
+import '../../services/auth_service.dart';
 import '../../services/complaint_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/formatters.dart';
@@ -15,6 +16,7 @@ import 'admin_complaint_detail.dart';
 
 enum _ComplaintFilter { all, unresolved, resolved }
 
+/// Admin list of customer support complaints with status filters.
 class AdminComplaintsScreen extends StatefulWidget {
   const AdminComplaintsScreen({super.key});
 
@@ -25,6 +27,9 @@ class AdminComplaintsScreen extends StatefulWidget {
 class _AdminComplaintsScreenState extends State<AdminComplaintsScreen> {
   late final Stream<List<Complaint>> _complaintsStream;
   _ComplaintFilter _filter = _ComplaintFilter.unresolved;
+  // Caches profile lookups so each customer UID is fetched at most once.
+  final Map<String, Future<String?>> _emailFutures = <String, Future<String?>>{};
+  final Map<String, String> _resolvedEmails = <String, String>{};
 
   @override
   void initState() {
@@ -32,11 +37,37 @@ class _AdminComplaintsScreenState extends State<AdminComplaintsScreen> {
     _complaintsStream = context.read<ComplaintService>().watchAllComplaints();
   }
 
+  Future<String?> _emailFutureFor(String uid) {
+    final cleanUid = uid.trim();
+    if (cleanUid.isEmpty) {
+      return Future<String?>.value(null);
+    }
+    return _emailFutures.putIfAbsent(cleanUid, () async {
+      try {
+        final profile = await context.read<AuthService>().fetchProfile(
+          cleanUid,
+        );
+        final email = profile?.email.trim() ?? '';
+        if (email.isNotEmpty) {
+          _resolvedEmails[cleanUid] = email;
+          return email;
+        }
+      } catch (_) {
+        // Fall back to UID when the profile lookup fails.
+      }
+      return null;
+    });
+  }
+
   void _openComplaint(Complaint complaint, int number) {
+    final cachedEmail = _resolvedEmails[complaint.uid.trim()];
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) =>
-            AdminComplaintDetailScreen(complaint: complaint, number: number),
+        builder: (_) => AdminComplaintDetailScreen(
+          complaint: complaint,
+          number: number,
+          customerEmail: cachedEmail,
+        ),
       ),
     );
   }
@@ -258,14 +289,32 @@ class _AdminComplaintsScreenState extends State<AdminComplaintsScreen> {
                                           ),
                                         ),
                                         const SizedBox(height: 6),
-                                        Text(
-                                          'Customer: ${complaint.uid}',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: textTheme.bodySmall?.copyWith(
-                                            fontSize: 11.5,
-                                            color: AppColors.textSecondary,
+                                        FutureBuilder<String?>(
+                                          future: _emailFutureFor(
+                                            complaint.uid,
                                           ),
+                                          initialData:
+                                              _resolvedEmails[complaint.uid
+                                                  .trim()],
+                                          builder: (context, emailSnapshot) {
+                                            final email =
+                                                emailSnapshot.data?.trim() ??
+                                                '';
+                                            final label = email.isNotEmpty
+                                                ? email
+                                                : complaint.uid;
+                                            return Text(
+                                              'Customer: $label',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: textTheme.bodySmall
+                                                  ?.copyWith(
+                                                    fontSize: 11.5,
+                                                    color: AppColors
+                                                        .textSecondary,
+                                                  ),
+                                            );
+                                          },
                                         ),
                                         if (complaint.createdAt != null)
                                           Padding(

@@ -152,7 +152,7 @@ class CartLineTile extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     alignment: Alignment.center,
                     child: Text(
-                      '${formatQuantity(item.quantity)} ${product.unit}',
+                      formatQuantity(item.quantity),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.poppins(

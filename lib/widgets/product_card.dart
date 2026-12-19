@@ -100,7 +100,7 @@ class ProductCard extends StatelessWidget {
                           const SizedBox(width: 4),
                           Flexible(
                             child: Text(
-                              '${formatQuantity(quantity)} ${product.unit}',
+                              formatQuantityWithUnit(quantity, product.unit),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: GoogleFonts.inter(

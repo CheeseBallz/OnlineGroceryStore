@@ -13,6 +13,7 @@ import '../../widgets/rider_availability_badge.dart';
 import '../../widgets/skeletons.dart';
 import '../../widgets/state_views.dart';
 
+/// Admin screen to review rider applications and manage approved riders.
 class AdminRidersScreen extends StatefulWidget {
   const AdminRidersScreen({super.key, this.initialTab = 0})
     : assert(initialTab == 0 || initialTab == 1);
@@ -37,6 +38,7 @@ class _AdminRidersScreenState extends State<AdminRidersScreen> {
     _approvedRidersStream = roleService.watchApprovedRiders();
   }
 
+  /// Grants the rider role and marks the application as approved.
   Future<void> _approve(
     BuildContext context,
     RiderApplication application,
@@ -84,6 +86,7 @@ class _AdminRidersScreenState extends State<AdminRidersScreen> {
     }
   }
 
+  /// Confirms and marks the application rejected so the rider can reapply.
   Future<void> _reject(
     BuildContext context,
     RiderApplication application,

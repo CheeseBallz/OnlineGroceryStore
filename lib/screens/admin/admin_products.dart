@@ -17,11 +17,42 @@ import '../../widgets/state_views.dart';
 
 enum _ProductFilter { all, visible, hidden }
 
+/// Admin catalog manager for adding, editing, searching, and hiding products.
 class AdminProductsScreen extends StatefulWidget {
   const AdminProductsScreen({super.key});
 
   @override
   State<AdminProductsScreen> createState() => _AdminProductsScreenState();
+}
+
+/// Shared confirmation dialog before permanently deleting a catalog item.
+Future<bool> _confirmDeleteProduct(
+  BuildContext context,
+  Product product,
+) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Delete product?'),
+      content: Text(
+        'Remove "${product.name}" permanently? Past orders keep their saved '
+        'item details. If this is the last product in its category, the '
+        'category will disappear automatically.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.error),
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: const Text('Delete'),
+        ),
+      ],
+    ),
+  );
+  return confirmed == true;
 }
 
 class _AdminProductsScreenState extends State<AdminProductsScreen> {
@@ -30,6 +61,8 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
   late final TextEditingController _searchController;
   _ProductFilter _filter = _ProductFilter.all;
   String _query = '';
+  // Normally collapsed categories; while searching, groups auto-expand unless
+  // the admin manually collapses one.
   final Set<String> _expandedCategories = <String>{};
   final Set<String> _collapsedDuringSearch = <String>{};
 
@@ -169,6 +202,48 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
       }
       messenger.showSnackBar(
         const SnackBar(content: Text('Could not change the product status.')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+        });
+      }
+    }
+  }
+
+  /// Confirms and deletes a product; empty categories vanish automatically.
+  Future<void> _deleteProduct(BuildContext context, Product product) async {
+    if (_busy) {
+      return;
+    }
+    final confirmed = await _confirmDeleteProduct(context, product);
+    if (!confirmed || !context.mounted) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+    });
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await context.read<CatalogService>().deleteProduct(product.id);
+      if (!mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        SnackBar(content: Text('${product.name} deleted.')),
+      );
+    } on CatalogFailure catch (failure) {
+      if (!mounted) {
+        return;
+      }
+      messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not delete the product.')),
       );
     } finally {
       if (mounted) {
@@ -374,6 +449,8 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                                     ),
                                 onProductToggle: (product, value) =>
                                     _toggleActive(context, product, value),
+                                onProductDelete: (product) =>
+                                    _deleteProduct(context, product),
                               ),
                           ],
                         ),
@@ -431,6 +508,7 @@ class _ProductCategorySection extends StatelessWidget {
     required this.onToggleExpanded,
     required this.onProductTap,
     required this.onProductToggle,
+    required this.onProductDelete,
   });
 
   final _ProductCategoryGroup group;
@@ -439,6 +517,7 @@ class _ProductCategorySection extends StatelessWidget {
   final VoidCallback onToggleExpanded;
   final ValueChanged<Product> onProductTap;
   final void Function(Product product, bool active) onProductToggle;
+  final ValueChanged<Product> onProductDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -469,6 +548,7 @@ class _ProductCategorySection extends StatelessWidget {
                 enabled: enabled,
                 onTap: () => onProductTap(product),
                 onToggle: (value) => onProductToggle(product, value),
+                onDelete: () => onProductDelete(product),
               ),
           ],
         ],
@@ -624,12 +704,14 @@ class _ProductAdminCard extends StatelessWidget {
     required this.enabled,
     required this.onTap,
     required this.onToggle,
+    required this.onDelete,
   });
 
   final Product product;
   final bool enabled;
   final VoidCallback onTap;
   final ValueChanged<bool> onToggle;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -708,11 +790,31 @@ class _ProductAdminCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 4),
-          Switch(
-            value: product.active,
-            activeThumbColor: AppColors.leaf,
-            activeTrackColor: AppColors.mint,
-            onChanged: enabled ? onToggle : null,
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Switch(
+                value: product.active,
+                activeThumbColor: AppColors.leaf,
+                activeTrackColor: AppColors.mint,
+                onChanged: enabled ? onToggle : null,
+              ),
+              IconButton(
+                tooltip: 'Delete ${product.name}',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints.tightFor(
+                  width: 34,
+                  height: 30,
+                ),
+                padding: EdgeInsets.zero,
+                onPressed: enabled ? onDelete : null,
+                icon: const Icon(
+                  Icons.delete_outline_rounded,
+                  size: 19,
+                  color: AppColors.error,
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -940,6 +1042,49 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
     }
   }
 
+  Future<void> _deleteCurrentProduct() async {
+    final existing = widget.product;
+    if (existing == null || _saving) {
+      return;
+    }
+    final confirmed = await _confirmDeleteProduct(context, existing);
+    if (!confirmed || !mounted) {
+      return;
+    }
+    setState(() {
+      _saving = true;
+    });
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await context.read<CatalogService>().deleteProduct(existing.id);
+      if (!mounted) {
+        return;
+      }
+      Navigator.of(context).pop();
+      messenger.showSnackBar(
+        SnackBar(content: Text('${existing.name} deleted.')),
+      );
+    } on CatalogFailure catch (failure) {
+      if (!mounted) {
+        return;
+      }
+      messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not delete the product.')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+        });
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isEdit = widget.product != null;
@@ -953,7 +1098,20 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: GradientAppBar(title: isEdit ? 'Edit product' : 'Add product'),
+      appBar: GradientAppBar(
+        title: isEdit ? 'Edit product' : 'Add product',
+        actions: [
+          if (isEdit)
+            IconButton(
+              tooltip: 'Delete product',
+              onPressed: _saving ? null : _deleteCurrentProduct,
+              icon: const Icon(
+                Icons.delete_outline_rounded,
+                color: Colors.white,
+              ),
+            ),
+        ],
+      ),
       body: SafeArea(
         top: false,
         child: SingleChildScrollView(

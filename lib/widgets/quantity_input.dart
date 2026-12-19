@@ -75,7 +75,8 @@ class _QuantityInputState extends State<QuantityInput> {
     if (parsed > widget.maxQuantity + 1e-9) {
       final remaining = widget.maxQuantity;
       return 'Total quantity for this item cannot exceed 100. '
-          'You can add up to ${formatQuantity(remaining)} ${widget.unit} more.';
+          'You can add up to '
+          '${formatQuantityWithUnit(remaining, widget.unit)} more.';
     }
     return null;
   }
@@ -169,12 +170,6 @@ class _QuantityInputState extends State<QuantityInput> {
                 ),
                 decoration: InputDecoration(
                   hintText: '0',
-                  suffixText: widget.unit,
-                  suffixStyle: GoogleFonts.inter(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: AppColors.textSecondary,
-                  ),
                   contentPadding: const EdgeInsets.symmetric(
                     horizontal: 16,
                     vertical: 13,
@@ -203,6 +198,18 @@ class _QuantityInputState extends State<QuantityInput> {
             ),
           ],
         ),
+        if (widget.unit.trim().isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Unit: ${widget.unit.trim()}',
+            key: const ValueKey('quantity-unit-label'),
+            style: GoogleFonts.inter(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500,
+              color: AppColors.textSecondary,
+            ),
+          ),
+        ],
         if (_error != null) ...[
           const SizedBox(height: 8),
           Row(

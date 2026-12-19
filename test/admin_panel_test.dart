@@ -20,6 +20,7 @@ import 'package:onlinegrocerystore/services/complaint_service.dart';
 import 'package:onlinegrocerystore/services/order_service.dart';
 import 'package:onlinegrocerystore/services/role_service.dart';
 import 'package:onlinegrocerystore/theme/app_theme.dart';
+import 'package:onlinegrocerystore/widgets/gradient_button.dart';
 import 'package:onlinegrocerystore/widgets/order_details.dart';
 import 'package:onlinegrocerystore/widgets/rider_availability_badge.dart';
 import 'package:provider/provider.dart';
@@ -372,7 +373,7 @@ void main() {
   });
 
   testWidgets(
-    'admin order assignment warns about offline riders but allows it',
+    'admin order assignment blocks offline riders and assigns online ones',
     (tester) async {
       _usePhoneSurface(tester);
       final now = DateTime.now();
@@ -462,36 +463,161 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('offline-rider-warning')), findsNothing);
+      expect(find.byKey(const ValueKey('offline-riders-note')), findsOneWidget);
+      expect(
+        find.text(
+          '1 offline rider is disabled. Only online riders can be assigned.',
+        ),
+        findsOneWidget,
+      );
+
+      final assignButtonFinder = find.ancestor(
+        of: find.text('Assign rider'),
+        matching: find.byType(GradientButton),
+      );
+      await tester.ensureVisible(assignButtonFinder);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<GradientButton>(assignButtonFinder).onPressed,
+        isNull,
+      );
 
       await tester.tap(dropdown);
       await tester.pumpAndSettle();
       expect(find.text('Zara Online • V1 • Online'), findsOneWidget);
       expect(find.text('Bilal Offline • V2 • Offline'), findsOneWidget);
       expect(find.text('Disabled Rider • V3 • Online'), findsNothing);
+      final offlineMenuItem = tester.widget<DropdownMenuItem<String>>(
+        find.ancestor(
+          of: find.text('Bilal Offline • V2 • Offline'),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is DropdownMenuItem<String>,
+          ),
+        ),
+      );
+      expect(offlineMenuItem.enabled, isFalse);
 
-      await tester.tap(find.text('Bilal Offline • V2 • Offline'));
+      await tester.tap(find.text('Zara Online • V1 • Online'));
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('offline-rider-warning')), findsNothing);
+      expect(
+        tester.widget<GradientButton>(assignButtonFinder).onPressed,
+        isNotNull,
+      );
+      await tester.ensureVisible(find.text('Assign rider'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Assign rider'));
+      await tester.pumpAndSettle();
+
+      expect(orderService.assignments, [
+        'order-unassigned:r-online:Zara Online',
+      ]);
+      expect(find.text('Order updated.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'reassigning an offline-held order requires choosing an online rider',
+    (tester) async {
+      _usePhoneSurface(tester);
+      final now = DateTime.now();
+      final orderService = _FakeOrderService([
+        _order(
+          id: 'order-offline',
+          trackingId: 'TRK-OFFLINE',
+          status: OrderStatuses.assigned,
+          uid: 'uid-offline',
+          customerName: 'Ayesha Customer',
+          riderId: 'r-offline',
+          riderName: 'Bilal Offline',
+          createdAt: now.subtract(const Duration(minutes: 40)),
+          assignedAt: now.subtract(const Duration(minutes: 20)),
+        ),
+      ]);
+      final roleService = _FakeRoleService(
+        approved: [
+          _rider(
+            uid: 'r-online',
+            name: 'Zara Online',
+            isOnline: true,
+            vehicleNumber: 'V1',
+          ),
+          _rider(
+            uid: 'r-offline',
+            name: 'Bilal Offline',
+            isOnline: false,
+            vehicleNumber: 'V2',
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            Provider<OrderService>.value(value: orderService),
+            Provider<RoleService>.value(value: roleService),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const AdminOrdersScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('TRK-OFFLINE'));
+      await tester.pumpAndSettle();
+      final sheetScrollable = find
+          .descendant(
+            of: find.byType(OrderDetailsView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final dropdown = find.byWidgetPredicate(
+        (widget) => widget is DropdownButtonFormField<String>,
+      );
+      await tester.scrollUntilVisible(
+        dropdown,
+        300,
+        scrollable: sheetScrollable,
+        maxScrolls: 80,
+      );
+      await tester.pumpAndSettle();
+
       expect(
         find.byKey(const ValueKey('offline-rider-warning')),
         findsOneWidget,
       );
       expect(
         find.text(
-          'Bilal Offline is offline. New requests are paused, but assigned '
-          'deliveries still appear in their My deliveries tab.',
+          'Bilal Offline is offline and cannot be assigned. Choose an online '
+          'rider or wait until they go online.',
         ),
         findsOneWidget,
       );
-
-      final assignButton = find.text('Assign rider');
-      await tester.ensureVisible(assignButton);
+      final reassignFinder = find.ancestor(
+        of: find.text('Reassign rider'),
+        matching: find.byType(GradientButton),
+      );
+      await tester.ensureVisible(reassignFinder);
       await tester.pumpAndSettle();
-      await tester.tap(assignButton);
+      expect(tester.widget<GradientButton>(reassignFinder).onPressed, isNull);
+
+      await tester.tap(dropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Zara Online • V1 • Online'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('offline-rider-warning')), findsNothing);
+      expect(
+        tester.widget<GradientButton>(reassignFinder).onPressed,
+        isNotNull,
+      );
+      await tester.ensureVisible(reassignFinder);
+      await tester.pumpAndSettle();
+      await tester.tap(reassignFinder);
       await tester.pumpAndSettle();
 
-      expect(orderService.assignments, [
-        'order-unassigned:r-offline:Bilal Offline',
-      ]);
+      expect(orderService.assignments, ['order-offline:r-online:Zara Online']);
       expect(find.text('Order updated.'), findsOneWidget);
     },
   );
@@ -1444,6 +1570,7 @@ class _FakeCatalogService extends CatalogService {
   final List<Product> products;
   int watchAllProductsCalls = 0;
   final List<String> activeWrites = <String>[];
+  final List<String> deletedIds = <String>[];
 
   @override
   Stream<List<Product>> watchAllProducts() {
@@ -1467,6 +1594,12 @@ class _FakeCatalogService extends CatalogService {
   @override
   Future<void> setActive(String id, bool active) async {
     activeWrites.add('$id:$active');
+  }
+
+  @override
+  Future<void> deleteProduct(String id) async {
+    deletedIds.add(id);
+    products.removeWhere((product) => product.id == id);
   }
 }
 

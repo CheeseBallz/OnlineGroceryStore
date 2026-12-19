@@ -345,8 +345,7 @@ class OrderDetailsView extends StatelessWidget {
               ),
               const SizedBox(height: 2),
               Text(
-                '${formatQuantity(item.qty)} ${item.unit} x '
-                '${formatMoney(item.unitPrice)}',
+                '${formatMoney(item.unitPrice)} per ${item.unit}',
                 style: GoogleFonts.inter(
                   fontSize: 11.5,
                   color: AppColors.textSecondary,

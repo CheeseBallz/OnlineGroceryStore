@@ -49,12 +49,23 @@ class _RiderProfileTabState extends State<RiderProfileTab> {
     _ordersStream = context.read<OrderService>().watchRiderOrders(uid);
   }
 
-  Future<void> _toggleAvailability(bool online) async {
+  /// Updates the rider's online/offline availability in Firestore.
+  Future<void> _toggleAvailability(bool online, {int activeCount = 0}) async {
     final uid = widget.uid;
     if (uid == null || _availabilityBusy) {
       return;
     }
     final messenger = ScaffoldMessenger.of(context);
+    if (!online && activeCount > 0) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Finish or return your active deliveries before going offline.',
+          ),
+        ),
+      );
+      return;
+    }
     setState(() {
       _availabilityBusy = true;
     });
@@ -115,29 +126,59 @@ class _RiderProfileTabState extends State<RiderProfileTab> {
             message: 'Your rider application details could not be found.',
           );
         }
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-          children: [
-            _RiderIdentityCard(application: application),
-            const SizedBox(height: 14),
-            RiderAvailabilityCard(
-              online: application.isOnline,
-              busy: _availabilityBusy,
-              onChanged: _availabilityBusy ? null : _toggleAvailability,
-            ),
-            const SizedBox(height: 20),
-            const SectionHeader(title: 'Delivery performance'),
-            const SizedBox(height: 8),
-            _RiderStatsSection(stream: _ordersStream),
-            const SizedBox(height: 20),
-            const SectionHeader(title: 'Rider details'),
-            const SizedBox(height: 8),
-            _RiderDetailsCard(application: application),
-            const SizedBox(height: 20),
-            const SectionHeader(title: 'Account'),
-            const SizedBox(height: 8),
-            _RiderAccountCard(onLogout: widget.onLogout),
-          ],
+        // Subscribe to _ordersStream once so both the availability guard and
+        // delivery stats stay in sync without opening a second listener.
+        return StreamBuilder<List<Order>>(
+          stream: _ordersStream,
+          builder: (context, ordersSnapshot) {
+            final ordersLoading =
+                ordersSnapshot.connectionState == ConnectionState.waiting &&
+                !ordersSnapshot.hasData;
+            final ordersError =
+                ordersSnapshot.hasError && !ordersSnapshot.hasData;
+            final orders = ordersSnapshot.data ?? const <Order>[];
+            final activeCount = orders
+                .where((order) => order.status == OrderStatuses.assigned)
+                .length;
+            final blockedOffline = application.isOnline && activeCount > 0;
+            final availabilitySubtitle = blockedOffline
+                ? activeCount == 1
+                      ? 'Finish or return your active delivery before going offline.'
+                      : 'Finish or return your $activeCount active deliveries before going offline.'
+                : null;
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+              children: [
+                _RiderIdentityCard(application: application),
+                const SizedBox(height: 14),
+                RiderAvailabilityCard(
+                  online: application.isOnline,
+                  busy: _availabilityBusy,
+                  subtitle: availabilitySubtitle,
+                  onChanged: _availabilityBusy || blockedOffline
+                      ? null
+                      : (value) =>
+                            _toggleAvailability(value, activeCount: activeCount),
+                ),
+                const SizedBox(height: 20),
+                const SectionHeader(title: 'Delivery performance'),
+                const SizedBox(height: 8),
+                _RiderStatsSection(
+                  loading: ordersLoading,
+                  error: ordersError,
+                  orders: orders,
+                ),
+                const SizedBox(height: 20),
+                const SectionHeader(title: 'Rider details'),
+                const SizedBox(height: 8),
+                _RiderDetailsCard(application: application),
+                const SizedBox(height: 20),
+                const SectionHeader(title: 'Account'),
+                const SizedBox(height: 8),
+                _RiderAccountCard(onLogout: widget.onLogout),
+              ],
+            );
+          },
         );
       },
     );
@@ -274,52 +315,52 @@ class _RiderIdentityCard extends StatelessWidget {
 }
 
 class _RiderStatsSection extends StatelessWidget {
-  const _RiderStatsSection({required this.stream});
+  const _RiderStatsSection({
+    required this.loading,
+    required this.error,
+    required this.orders,
+  });
 
-  final Stream<List<Order>>? stream;
+  final bool loading;
+  final bool error;
+  final List<Order> orders;
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<List<Order>>(
-      stream: stream,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting &&
-            !snapshot.hasData) {
-          return const InlineLoadingCard(
-            message: 'Loading your delivery statistics...',
-          );
-        }
-        if (snapshot.hasError && !snapshot.hasData) {
-          return AppCard(
-            padding: const EdgeInsets.all(14),
-            color: AppColors.warningSoft,
-            borderColor: AppColors.warning.withValues(alpha: 0.25),
-            shadow: false,
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.cloud_off_rounded,
-                  size: 19,
+    if (loading) {
+      return const InlineLoadingCard(
+        message: 'Loading your delivery statistics...',
+      );
+    }
+    if (error) {
+      return AppCard(
+        padding: const EdgeInsets.all(14),
+        color: AppColors.warningSoft,
+        borderColor: AppColors.warning.withValues(alpha: 0.25),
+        shadow: false,
+        child: Row(
+          children: [
+            const Icon(
+              Icons.cloud_off_rounded,
+              size: 19,
+              color: AppColors.warningText,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Could not load your delivery statistics.',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontSize: 12.5,
                   color: AppColors.warningText,
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Could not load your delivery statistics.',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      fontSize: 12.5,
-                      color: AppColors.warningText,
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
-          );
-        }
-        final stats = RiderStats.fromOrders(snapshot.data ?? const <Order>[]);
-        return _RiderStatsCard(stats: stats);
-      },
-    );
+          ],
+        ),
+      );
+    }
+    final stats = RiderStats.fromOrders(orders);
+    return _RiderStatsCard(stats: stats);
   }
 }
 

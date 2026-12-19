@@ -17,6 +17,22 @@ String formatQuantity(double value) {
   return text;
 }
 
+/// Formats a quantity together with its product unit without letting the
+/// number and unit run together. Package-size units that start with a number
+/// (e.g. "1 L pack", "500 g") are shown as an explicit multiplication:
+/// "2 × 1 L pack". Word units stay natural: "2 kg".
+String formatQuantityWithUnit(double quantity, String unit) {
+  final count = formatQuantity(quantity);
+  final cleanUnit = unit.trim();
+  if (cleanUnit.isEmpty) {
+    return count;
+  }
+  if (RegExp(r'^\d').hasMatch(cleanUnit)) {
+    return '$count × $cleanUnit';
+  }
+  return '$count $cleanUnit';
+}
+
 String formatDistance(double value) => '${formatQuantity(value)} km';
 
 /// Compact duration for rider statistics, e.g. "24 min" or "1h 10m".

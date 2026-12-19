@@ -307,7 +307,7 @@ void main() {
   );
 
   testWidgets(
-    'Shop floating cart bar and Cart checkout panel sit 4px above the nav pill',
+    'Shop pins its header, hides the nav pill and keeps the cart bar above safe area',
     (tester) async {
       final fixture = await _pumpShell(tester);
       await tester.pumpAndSettle();
@@ -316,13 +316,36 @@ void main() {
       await tester.tap(find.text('Search fruits, milk, bread...'));
       await tester.pumpAndSettle();
 
-      final navRect = tester.getRect(
-        find.byKey(const ValueKey('customer-nav-pill')),
+      expect(find.byKey(const ValueKey('customer-nav-pill')), findsNothing);
+      expect(find.byKey(const ValueKey('shop-header')), findsOneWidget);
+      final screenHeight =
+          tester.view.physicalSize.height / tester.view.devicePixelRatio;
+      final bottomInset = MediaQuery.viewPaddingOf(
+        tester.element(find.byKey(const ValueKey('shop-header'))),
+      ).bottom;
+      var cartBarRect = tester.getRect(find.byKey(const ValueKey('cart-bar')));
+      expect(
+        cartBarRect.bottom,
+        closeTo(screenHeight - bottomInset - 12, 0.01),
       );
-      final cartBarRect = tester.getRect(
-        find.byKey(const ValueKey('cart-bar')),
+
+      await tester.drag(
+        find.byKey(const ValueKey('shop-scroll')),
+        const Offset(0, -420),
       );
-      expect(navRect.top - cartBarRect.bottom, closeTo(4, 0.01));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('shop-header')), findsOneWidget);
+      expect(tester.getRect(find.byKey(const ValueKey('shop-header'))).top, 0);
+      expect(find.byKey(const ValueKey('customer-nav-pill')), findsNothing);
+      cartBarRect = tester.getRect(find.byKey(const ValueKey('cart-bar')));
+      expect(
+        cartBarRect.bottom,
+        closeTo(screenHeight - bottomInset - 12, 0.01),
+      );
+
+      await tester.tap(find.byTooltip('Back to home'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('customer-nav-pill')), findsOneWidget);
 
       await tester.tap(find.text('Cart'));
       await tester.pumpAndSettle();

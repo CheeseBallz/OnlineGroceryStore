@@ -119,6 +119,7 @@ class _CheckoutScreenState extends State<CheckoutScreen>
     Navigator.of(context).maybePop();
   }
 
+  /// Opens the map picker and stores the confirmed pin and road distance.
   Future<void> _pickLocation() async {
     final checkout = context.read<CheckoutProvider>();
     final initial = checkout.deliveryLat != null && checkout.deliveryLng != null
@@ -141,6 +142,7 @@ class _CheckoutScreenState extends State<CheckoutScreen>
     );
   }
 
+  /// Looks up the customer's saved address text and calculates its road distance.
   Future<void> _useSavedAddress() async {
     if (_usingSavedAddress) {
       return;
@@ -200,6 +202,7 @@ class _CheckoutScreenState extends State<CheckoutScreen>
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// Scrolls to and highlights the "same as delivery" toggle when billing is empty.
   void _guideToBillingToggle() {
     FocusManager.instance.primaryFocus?.unfocus();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -223,6 +226,7 @@ class _CheckoutScreenState extends State<CheckoutScreen>
     });
   }
 
+  /// Validates step 1, saves phone/address to profile, and opens the bill step.
   Future<void> _goToBill() async {
     final checkout = context.read<CheckoutProvider>();
     if (_addressFormKey.currentState?.validate() != true) {
@@ -325,6 +329,7 @@ class _CheckoutScreenState extends State<CheckoutScreen>
     });
   }
 
+  /// Places the order, clears the cart on success, and navigates to the receipt.
   Future<void> _placeOrder() async {
     if (!mounted) {
       return;
@@ -1575,8 +1580,7 @@ class _CheckoutItemRow extends StatelessWidget {
               ),
               const SizedBox(height: 2),
               Text(
-                '${formatQuantity(item.quantity)} ${product.unit} x '
-                '${formatMoney(product.price)}',
+                '${formatMoney(product.price)} per ${product.unit}',
                 style: textTheme.bodySmall?.copyWith(
                   fontSize: 12,
                   color: AppColors.textSecondary,

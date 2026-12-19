@@ -14,6 +14,7 @@ import '../../widgets/order_details.dart';
 import '../../widgets/skeletons.dart';
 import '../../widgets/state_views.dart';
 
+/// Quick filter pills shown at the top of the admin orders screen.
 enum AdminOrderFilter {
   all('All'),
   unassigned('Unassigned'),
@@ -44,6 +45,7 @@ enum AdminOrderFilter {
   }
 }
 
+/// Admin list of all orders with search, status filters, and assignment sheet.
 class AdminOrdersScreen extends StatefulWidget {
   const AdminOrdersScreen({
     super.key,
@@ -623,6 +625,10 @@ class _AdminOrderSheetState extends State<_AdminOrderSheet> {
                     }
                     return a.name.toLowerCase().compareTo(b.name.toLowerCase());
                   });
+            final onlineRiders = activeRiders
+                .where((rider) => rider.isOnline)
+                .toList(growable: false);
+            final offlineRiderCount = activeRiders.length - onlineRiders.length;
             if (_riderId == null) {
               final current = activeRiders.where(
                 (rider) => rider.uid == order.riderId,
@@ -644,6 +650,8 @@ class _AdminOrderSheetState extends State<_AdminOrderSheet> {
                 }
               }
             }
+            final canAssign =
+                !_busy && selectedRider != null && selectedRider.isOnline;
             return OrderDetailsView(
               order: order,
               showInternal: true,
@@ -731,12 +739,18 @@ class _AdminOrderSheetState extends State<_AdminOrderSheet> {
                                   .map(
                                     (rider) => DropdownMenuItem(
                                       value: rider.uid,
+                                      enabled: rider.isOnline,
                                       child: Text(
                                         '${rider.name} • '
                                         '${rider.vehicleNumber} • '
                                         '${rider.isOnline ? 'Online' : 'Offline'}',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: rider.isOnline
+                                              ? AppColors.charcoal
+                                              : AppColors.textHint,
+                                        ),
                                       ),
                                     ),
                                   )
@@ -744,11 +758,62 @@ class _AdminOrderSheetState extends State<_AdminOrderSheet> {
                               onChanged: _busy
                                   ? null
                                   : (value) {
+                                      RiderApplication? rider;
+                                      for (final candidate in activeRiders) {
+                                        if (candidate.uid == value) {
+                                          rider = candidate;
+                                          break;
+                                        }
+                                      }
+                                      if (value != null &&
+                                          (rider == null || !rider.isOnline)) {
+                                        return;
+                                      }
                                       setState(() {
                                         _riderId = value;
                                       });
                                     },
                             ),
+                          if (activeRiders.isNotEmpty &&
+                              offlineRiderCount > 0 &&
+                              (selectedRider == null ||
+                                  selectedRider.isOnline)) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              key: const ValueKey('offline-riders-note'),
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Padding(
+                                  padding: EdgeInsets.only(top: 1),
+                                  child: Icon(
+                                    Icons.wifi_off_rounded,
+                                    size: 15,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    onlineRiders.isEmpty
+                                        ? 'No approved riders are online right '
+                                              'now. Assignments are disabled '
+                                              'until a rider goes online.'
+                                        : offlineRiderCount == 1
+                                        ? '1 offline rider is disabled. Only '
+                                              'online riders can be assigned.'
+                                        : '$offlineRiderCount offline riders are '
+                                              'disabled. Only online riders can '
+                                              'be assigned.',
+                                    style: textTheme.bodySmall?.copyWith(
+                                      fontSize: 11.5,
+                                      height: 1.35,
+                                      color: AppColors.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                           if (selectedRider != null &&
                               !selectedRider.isOnline) ...[
                             const SizedBox(height: 10),
@@ -778,10 +843,9 @@ class _AdminOrderSheetState extends State<_AdminOrderSheet> {
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      '${selectedRider.name} is offline. '
-                                      'New requests are paused, but assigned '
-                                      'deliveries still appear in their My '
-                                      'deliveries tab.',
+                                      '${selectedRider.name} is offline and '
+                                      'cannot be assigned. Choose an online '
+                                      'rider or wait until they go online.',
                                       style: textTheme.bodySmall?.copyWith(
                                         fontSize: 12,
                                         height: 1.35,
@@ -801,17 +865,9 @@ class _AdminOrderSheetState extends State<_AdminOrderSheet> {
                             icon: Icons.assignment_ind_outlined,
                             height: 50,
                             isLoading: _busy,
-                            onPressed:
-                                _busy ||
-                                    activeRiders.isEmpty ||
-                                    _riderId == null
-                                ? null
-                                : () {
-                                    final rider = activeRiders.firstWhere(
-                                      (rider) => rider.uid == _riderId,
-                                    );
-                                    _assign(rider);
-                                  },
+                            onPressed: canAssign
+                                ? () => _assign(selectedRider!)
+                                : null,
                           ),
                           if (order.riderId != null) ...[
                             const SizedBox(height: 10),

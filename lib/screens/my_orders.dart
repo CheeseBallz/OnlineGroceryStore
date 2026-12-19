@@ -9,17 +9,6 @@ import '../widgets/gradient_app_bar.dart';
 import '../widgets/gradient_button.dart';
 import '../widgets/order_details.dart';
 import '../widgets/tracking_sheet.dart';
-import 'customer/customer_shell.dart';
-
-/// Legacy route wrapper: orders now live in the customer shell.
-class MyOrdersScreen extends StatelessWidget {
-  const MyOrdersScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return const CustomerShell(initialIndex: 1);
-  }
-}
 
 /// Customer order detail page with live status updates.
 class MyOrderDetailScreen extends StatelessWidget {

@@ -7,12 +7,17 @@ import '../../models/product.dart';
 import '../../providers/cart_provider.dart';
 import '../../providers/catalog_provider.dart';
 import '../../theme/app_colors.dart';
-import '../../theme/layout_metrics.dart';
 import '../../widgets/floating_cart_bar.dart';
 import '../../widgets/product_card.dart';
 import '../../widgets/quick_cart_sheet.dart';
 import '../../widgets/skeletons.dart';
 import '../../widgets/state_views.dart';
+
+/// Fixed content height of the pinned Shop header below the status bar.
+const double _kShopHeaderBodyHeight = 150;
+
+/// Gap between the Shop floating cart bar and the bottom safe area.
+const double _kShopFloatingBarBottomGap = 12;
 
 /// Dedicated Shop page: search, category chips, full product grid and the
 /// floating cart bar that opens the quick cart sheet.
@@ -90,6 +95,9 @@ class _ShopTabState extends State<ShopTab> {
       }
     }
     final selected = widget.selectedCategory;
+    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    final headerExtent =
+        MediaQuery.paddingOf(context).top + _kShopHeaderBodyHeight;
     final chips = <String>[
       'All',
       if (selected != 'All' && !categories.contains(selected)) selected,
@@ -116,13 +124,17 @@ class _ShopTabState extends State<ShopTab> {
       child: Stack(
         children: [
           CustomScrollView(
+            key: const ValueKey('shop-scroll'),
             physics: const BouncingScrollPhysics(),
             slivers: [
-              SliverToBoxAdapter(
-                child: _ShopHeader(
+              SliverPersistentHeader(
+                pinned: true,
+                delegate: _ShopHeaderDelegate(
+                  extent: headerExtent,
                   searchController: widget.searchController,
                   searchFocusNode: widget.searchFocusNode,
                   onBack: widget.onBack,
+                  hasText: widget.searchController.text.isNotEmpty,
                 ),
               ),
               SliverToBoxAdapter(
@@ -194,7 +206,7 @@ class _ShopTabState extends State<ShopTab> {
               ),
               SliverToBoxAdapter(
                 child: SizedBox(
-                  height: customerNavInset(context) + (cart.isEmpty ? 20 : 104),
+                  height: bottomInset + (cart.isEmpty ? 24 : 104),
                 ),
               ),
             ],
@@ -202,7 +214,7 @@ class _ShopTabState extends State<ShopTab> {
           Positioned(
             left: 16,
             right: 16,
-            bottom: customerFloatingContentInset(context),
+            bottom: bottomInset + _kShopFloatingBarBottomGap,
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 240),
               transitionBuilder: (child, animation) {
@@ -309,6 +321,52 @@ class _ShopTabState extends State<ShopTab> {
   }
 }
 
+class _ShopHeaderDelegate extends SliverPersistentHeaderDelegate {
+  const _ShopHeaderDelegate({
+    required this.extent,
+    required this.searchController,
+    required this.searchFocusNode,
+    required this.hasText,
+    this.onBack,
+  });
+
+  final double extent;
+  final TextEditingController searchController;
+  final FocusNode searchFocusNode;
+  final bool hasText;
+  final VoidCallback? onBack;
+
+  @override
+  double get minExtent => extent;
+
+  @override
+  double get maxExtent => extent;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    return SizedBox.expand(
+      child: _ShopHeader(
+        searchController: searchController,
+        searchFocusNode: searchFocusNode,
+        onBack: onBack,
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant _ShopHeaderDelegate oldDelegate) {
+    return oldDelegate.extent != extent ||
+        oldDelegate.searchController != searchController ||
+        oldDelegate.searchFocusNode != searchFocusNode ||
+        oldDelegate.hasText != hasText ||
+        oldDelegate.onBack != onBack;
+  }
+}
+
 class _ShopHeader extends StatelessWidget {
   const _ShopHeader({
     required this.searchController,
@@ -328,6 +386,7 @@ class _ShopHeader extends StatelessWidget {
         statusBarColor: Colors.transparent,
       ),
       child: Container(
+        key: const ValueKey('shop-header'),
         decoration: const BoxDecoration(
           gradient: AppColors.headerGradient,
           borderRadius: BorderRadius.vertical(bottom: Radius.circular(30)),
@@ -346,71 +405,74 @@ class _ShopHeader extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    if (onBack != null) ...[
-                      Material(
-                        color: Colors.white.withValues(alpha: 0.14),
-                        shape: const CircleBorder(),
-                        child: InkWell(
-                          onTap: onBack,
-                          customBorder: const CircleBorder(),
-                          child: const SizedBox(
-                            width: 40,
-                            height: 40,
-                            child: Tooltip(
-                              message: 'Back to home',
-                              child: Icon(
-                                Icons.arrow_back_rounded,
-                                color: Colors.white,
-                                size: 21,
+                SizedBox(
+                  height: 52,
+                  child: Row(
+                    children: [
+                      if (onBack != null) ...[
+                        Material(
+                          color: Colors.white.withValues(alpha: 0.14),
+                          shape: const CircleBorder(),
+                          child: InkWell(
+                            onTap: onBack,
+                            customBorder: const CircleBorder(),
+                            child: const SizedBox(
+                              width: 40,
+                              height: 40,
+                              child: Tooltip(
+                                message: 'Back to home',
+                                child: Icon(
+                                  Icons.arrow_back_rounded,
+                                  color: Colors.white,
+                                  size: 21,
+                                ),
                               ),
                             ),
                           ),
                         ),
+                        const SizedBox(width: 10),
+                      ],
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Shop',
+                              style: GoogleFonts.poppins(
+                                fontSize: 25,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                                height: 1.15,
+                                letterSpacing: -0.3,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              'Browse every aisle at Grocery Store',
+                              style: GoogleFonts.inter(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w400,
+                                color: Colors.white.withValues(alpha: 0.82),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      const SizedBox(width: 10),
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.14),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.storefront_rounded,
+                          color: AppColors.limeBright,
+                          size: 23,
+                        ),
+                      ),
                     ],
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Shop',
-                            style: GoogleFonts.poppins(
-                              fontSize: 25,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                              height: 1.15,
-                              letterSpacing: -0.3,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            'Browse every aisle at Grocery Store',
-                            style: GoogleFonts.inter(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w400,
-                              color: Colors.white.withValues(alpha: 0.82),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.14),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.storefront_rounded,
-                        color: AppColors.limeBright,
-                        size: 23,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
                 const SizedBox(height: 16),
                 Container(

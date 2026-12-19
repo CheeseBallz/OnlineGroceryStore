@@ -18,6 +18,7 @@ import 'admin_orders.dart';
 import 'admin_products.dart';
 import 'admin_riders.dart';
 
+/// Admin landing dashboard with live counts and links to store management tools.
 class AdminHomeScreen extends StatefulWidget {
   const AdminHomeScreen({super.key});
 
@@ -26,6 +27,7 @@ class AdminHomeScreen extends StatefulWidget {
 }
 
 class _AdminHomeScreenState extends State<AdminHomeScreen> {
+  // Cached streams so dashboard rebuilds don't re-subscribe to Firestore.
   late final Stream<List<Order>> _ordersStream;
   late final Stream<List<Complaint>> _complaintsStream;
   late final Stream<List<RiderApplication>> _applicationsStream;

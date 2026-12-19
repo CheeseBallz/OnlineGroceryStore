@@ -10,11 +10,15 @@ class RiderAvailabilityCard extends StatelessWidget {
     required this.online,
     required this.busy,
     required this.onChanged,
+    this.subtitle,
   });
 
   final bool online;
   final bool busy;
   final ValueChanged<bool>? onChanged;
+
+  /// Optional helper copy replacing the default online/offline status line.
+  final String? subtitle;
 
   @override
   Widget build(BuildContext context) {
@@ -57,9 +61,10 @@ class RiderAvailabilityCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  online
-                      ? 'New delivery orders are visible in Available.'
-                      : 'Go online to see and accept new deliveries.',
+                  subtitle ??
+                      (online
+                          ? 'New delivery orders are visible in Available.'
+                          : 'Go online to see and accept new deliveries.'),
                   style: textTheme.bodySmall?.copyWith(
                     fontSize: 12,
                     height: 1.3,

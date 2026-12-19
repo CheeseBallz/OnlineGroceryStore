@@ -9,6 +9,7 @@ import '../widgets/brand_wordmark.dart';
 import '../widgets/gradient_app_bar.dart';
 import '../widgets/gradient_button.dart';
 
+/// Customer registration screen. Creates the Auth account and user profile.
 class SignupScreen extends StatefulWidget {
   const SignupScreen({super.key});
 
@@ -36,6 +37,7 @@ class _SignupScreenState extends State<SignupScreen> {
     super.dispose();
   }
 
+  /// Validates inputs and registers a new customer account.
   Future<void> _submit() async {
     if (_formKey.currentState?.validate() != true) {
       return;

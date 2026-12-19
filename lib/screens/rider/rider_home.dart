@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -19,21 +17,13 @@ import '../../widgets/state_views.dart';
 import 'rider_order_detail.dart';
 import 'rider_profile_tab.dart';
 
+/// Main rider workspace with tabs for available orders, deliveries, and profile.
 class RiderHomeScreen extends StatelessWidget {
   const RiderHomeScreen({super.key});
 
-  Future<void> _logout(BuildContext context, String? uid) async {
+  /// Signs the rider out while keeping their current online/offline status.
+  Future<void> _logout(BuildContext context) async {
     final auth = context.read<AuthProvider>();
-    final roleService = context.read<RoleService>();
-    if (uid != null) {
-      try {
-        await roleService
-            .setRiderOnline(uid: uid, online: false)
-            .timeout(const Duration(seconds: 5));
-      } catch (_) {
-        // Signing out must still work if clearing availability fails.
-      }
-    }
     final success = await auth.logout();
     if (!context.mounted || success) {
       return;
@@ -57,7 +47,7 @@ class RiderHomeScreen extends StatelessWidget {
           actions: [
             IconButton(
               tooltip: 'Logout',
-              onPressed: auth.isBusy ? null : () => _logout(context, uid),
+              onPressed: auth.isBusy ? null : () => _logout(context),
               icon: const Icon(Icons.logout_rounded, color: Colors.white),
             ),
           ],
@@ -87,7 +77,7 @@ class RiderHomeScreen extends StatelessWidget {
             children: [
               _AvailableTab(uid: uid),
               _MyDeliveriesTab(uid: uid),
-              RiderProfileTab(uid: uid, onLogout: () => _logout(context, uid)),
+              RiderProfileTab(uid: uid, onLogout: () => _logout(context)),
             ],
           ),
         ),

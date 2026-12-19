@@ -228,6 +228,32 @@ void main() {
     expect(watched!.isOnline, isFalse);
   });
 
+  test('rider cannot go offline with an active delivery', () async {
+    final app = application();
+    await createPending(app);
+    await service.approveRider(application: app, adminUid: 'admin-1');
+    await service.setRiderOnline(uid: 'rider-1', online: true);
+
+    await firestore.collection('orders').doc('TRK000000000001').set({
+      'riderId': 'rider-1',
+      'status': 'assigned',
+    });
+
+    await expectLater(
+      service.setRiderOnline(uid: 'rider-1', online: false),
+      throwsA(isA<RoleFailure>()),
+    );
+    var watched = await service.watchApplication('rider-1').first;
+    expect(watched!.isOnline, isTrue);
+
+    await firestore.collection('orders').doc('TRK000000000001').update({
+      'status': 'delivered',
+    });
+    await service.setRiderOnline(uid: 'rider-1', online: false);
+    watched = await service.watchApplication('rider-1').first;
+    expect(watched!.isOnline, isFalse);
+  });
+
   test('watchAccess emits pending then rider after approval', () async {
     final app = application();
     await createPending(app);

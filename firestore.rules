@@ -143,7 +143,9 @@ service cloud.firestore {
             && data.token == deviceId
             && isString(data.token, 10, 4096)
             && data.platform is string
-            && data.platform in ['android', 'fuchsia', 'ios', 'linux', 'macos', 'windows']
+            && data.platform in [
+              'android', 'fuchsia', 'ios', 'linux', 'macos', 'web', 'windows'
+            ]
             && data.updatedAt == request.time;
         }
 
@@ -398,11 +400,9 @@ service cloud.firestore {
         && data.total >= data.subtotal + data.deliveryFee - 0.01
         && data.total <= data.subtotal + data.deliveryFee + 0.01
         && data.total <= 10000000
-        && data.paymentMethod in ['cod', 'card']
-        && (
-          (data.paymentMethod == 'cod' && data.paymentStatus == 'pending')
-          || (data.paymentMethod == 'card' && data.paymentStatus == 'simulated_paid')
-        )
+        // Cash on Delivery only.
+        && data.paymentMethod == 'cod'
+        && data.paymentStatus == 'pending'
         && isString(data.deliveryAddress, 5, 300)
         && isString(data.billingAddress, 5, 300)
         && isString(data.customerName, 2, 100)
@@ -443,8 +443,8 @@ service cloud.firestore {
       allow read: if signedIn() && resource.data.uid == request.auth.uid;
       allow read: if isRider() && resource.data.riderId == request.auth.uid;
 
-      // Admin transitions: assign only approved active riders, unassign only
-      // assigned orders, cancel only non-terminal orders.
+      // Admin transitions: assign only approved, active riders who are online;
+      // unassign only assigned orders, cancel only non-terminal orders.
       allow update: if isAdmin()
           && resource.data.status in ['pending', 'assigned']
           && (
@@ -454,7 +454,7 @@ service cloud.firestore {
               ])
               && request.resource.data.riderId is string
               && request.resource.data.riderId.size() > 0
-              && isApprovedRider(request.resource.data.riderId)
+              && isRiderOnline(request.resource.data.riderId)
               && isString(request.resource.data.riderName, 2, 100)
               && request.resource.data.assignedAt == request.time
               && request.resource.data.updatedAt == request.time)
@@ -509,6 +509,9 @@ service cloud.firestore {
           && request.resource.data.deliveryAttempts.size()
               == resource.data.deliveryAttempts.size() + 1
           && request.resource.data.deliveryAttempts.size() <= 5
+          && (resource.data.deliveryAttempts.size() == 0
+              || request.resource.data.deliveryAttempts[0:resource.data.deliveryAttempts.size()]
+                  == resource.data.deliveryAttempts)
           && validReturnAttempt(request.resource.data, resource.data.riderName)
           && changedOnly([
             'status', 'riderId', 'riderName', 'assignedAt',

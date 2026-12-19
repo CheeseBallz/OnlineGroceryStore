@@ -11,6 +11,7 @@ import '../../widgets/gradient_button.dart';
 import '../../widgets/order_details.dart';
 import '../../widgets/state_views.dart';
 
+/// Order details screen for riders to accept, deliver, or return an order.
 class RiderOrderDetailScreen extends StatefulWidget {
   const RiderOrderDetailScreen({
     super.key,
@@ -31,6 +32,7 @@ class _RiderOrderDetailScreenState extends State<RiderOrderDetailScreen> {
       ? const Stream<Order?>.empty()
       : context.read<OrderService>().watchOrder(widget.order.id);
 
+  /// Claims the pending order using the rider's real profile name.
   Future<void> _claim() async {
     if (_busy) {
       return;
@@ -62,6 +64,7 @@ class _RiderOrderDetailScreenState extends State<RiderOrderDetailScreen> {
     );
   }
 
+  /// Marks the assigned order as delivered with a server timestamp.
   Future<void> _deliver() async {
     if (_busy) {
       return;
@@ -79,6 +82,7 @@ class _RiderOrderDetailScreenState extends State<RiderOrderDetailScreen> {
     );
   }
 
+  /// Asks for a reason and returns the order to the pool for another rider.
   Future<void> _unableToDeliver() async {
     if (_busy) {
       return;

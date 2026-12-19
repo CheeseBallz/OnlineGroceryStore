@@ -39,6 +39,7 @@ class _OrdersTabState extends State<OrdersTab> {
     PillSegment(value: 'past', label: 'Past'),
   ];
 
+  // Creates the order stream only once per signed-in user.
   void _ensureStream(String? uid) {
     if (uid != _uid) {
       _uid = uid;

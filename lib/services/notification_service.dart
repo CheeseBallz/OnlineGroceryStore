@@ -97,7 +97,8 @@ class NotificationService extends ChangeNotifier {
     return id;
   }
 
-  String get _platformName => defaultTargetPlatform.name.toLowerCase();
+  String get _platformName =>
+      kIsWeb ? 'web' : defaultTargetPlatform.name.toLowerCase();
 
   /// Sets up local notifications, the foreground FCM listener and token
   /// refresh tracking. Safe to call more than once.
@@ -107,34 +108,37 @@ class NotificationService extends ChangeNotifier {
     }
     _initialized = true;
 
-    try {
-      const settings = InitializationSettings(
-        android: AndroidInitializationSettings(_notificationIcon),
-        iOS: DarwinInitializationSettings(
-          requestAlertPermission: false,
-          requestBadgePermission: false,
-          requestSoundPermission: false,
-        ),
-        macOS: DarwinInitializationSettings(
-          requestAlertPermission: false,
-          requestBadgePermission: false,
-          requestSoundPermission: false,
-        ),
-      );
-      await _localNotifications.initialize(
-        settings,
-        onDidReceiveNotificationResponse: (response) {
-          _handleNotificationTap(response.payload);
-        },
-      );
-      await _localNotifications
-          .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin
-          >()
-          ?.createNotificationChannel(_orderChannel);
-      _localReady = true;
-    } catch (_) {
-      _localReady = false;
+    // flutter_local_notifications is only wired for native targets.
+    if (!kIsWeb) {
+      try {
+        const settings = InitializationSettings(
+          android: AndroidInitializationSettings(_notificationIcon),
+          iOS: DarwinInitializationSettings(
+            requestAlertPermission: false,
+            requestBadgePermission: false,
+            requestSoundPermission: false,
+          ),
+          macOS: DarwinInitializationSettings(
+            requestAlertPermission: false,
+            requestBadgePermission: false,
+            requestSoundPermission: false,
+          ),
+        );
+        await _localNotifications.initialize(
+          settings,
+          onDidReceiveNotificationResponse: (response) {
+            _handleNotificationTap(response.payload);
+          },
+        );
+        await _localNotifications
+            .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin
+            >()
+            ?.createNotificationChannel(_orderChannel);
+        _localReady = true;
+      } catch (_) {
+        _localReady = false;
+      }
     }
 
     try {
@@ -333,8 +337,9 @@ class NotificationService extends ChangeNotifier {
           (previousUid != uid || previousToken != token)) {
         await _deleteDeviceDoc(previousUid, previousToken);
       }
-    } catch (_) {
+    } catch (error) {
       // Registration will be retried on the next resume/permission refresh.
+      debugPrint('NotificationService: failed to register token: $error');
     }
   }
 
@@ -406,13 +411,14 @@ class NotificationService extends ChangeNotifier {
           (previousUid != uid || previousToken != token)) {
         await _deleteDeviceDoc(previousUid, previousToken);
       }
-    } catch (_) {
+    } catch (error) {
       // Next app resume will retry registration.
+      debugPrint('NotificationService: failed to save refreshed token: $error');
     }
   }
 
   Future<void> _handleForegroundMessage(RemoteMessage message) async {
-    if (!_localReady) {
+    if (kIsWeb || !_localReady) {
       return;
     }
     final notification = message.notification;

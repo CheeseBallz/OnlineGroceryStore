@@ -103,6 +103,7 @@ exports.notifyCustomerOnOrderAssigned = onDocumentUpdated(
           priority: "high",
           notification: {
             channelId: ORDER_CHANNEL_ID,
+            icon: "ic_stat_notifications",
             sound: "default",
           },
         },

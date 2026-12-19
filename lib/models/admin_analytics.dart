@@ -646,8 +646,11 @@ class AdminAnalytics {
           });
 
     // Live operations (current snapshot, not restricted by the period).
+    // Orders with 5+ failed attempts can no longer be claimed by riders.
     final liveUnassigned = orders
-        .where((order) => order.canBeClaimed)
+        .where(
+          (order) => order.canBeClaimed && order.deliveryAttempts.length < 5,
+        )
         .toList(growable: false);
     Duration? oldestUnassignedAge;
     for (final order in liveUnassigned) {

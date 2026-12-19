@@ -9,9 +9,11 @@ import 'app_colors.dart';
 class AppTheme {
   AppTheme._();
 
+  /// Builds the app's single light theme using green primary accents.
   static ThemeData light() {
     final base = ThemeData(useMaterial3: true, brightness: Brightness.light);
 
+    // Override Material's seeded palette with exact brand greens and neutrals.
     final colorScheme =
         ColorScheme.fromSeed(
           seedColor: AppColors.leaf,
@@ -365,6 +367,7 @@ class AppTheme {
     );
   }
 
+  /// Pairs Poppins for headings/labels with Inter for readable body text.
   static TextTheme _buildTextTheme(TextTheme base) {
     TextStyle inter(
       double size,

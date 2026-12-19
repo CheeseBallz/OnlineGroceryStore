@@ -23,7 +23,7 @@ Future<void> showAddToCartDialog(BuildContext context, Product product) async {
           title: const Text('Already in cart'),
           content: Text(
             '${product.name} is already in your cart '
-            '(${formatQuantity(existing.quantity)} ${product.unit}). '
+            '(${formatQuantityWithUnit(existing.quantity, product.unit)}). '
             'Add more?',
           ),
           actions: [
@@ -65,7 +65,7 @@ Future<void> showAddToCartDialog(BuildContext context, Product product) async {
     messenger.showSnackBar(
       SnackBar(
         content: Text(
-          'Added ${formatQuantity(quantity)} ${product.unit} of '
+          'Added ${formatQuantityWithUnit(quantity, product.unit)} of '
           '${product.name} to the cart.',
         ),
       ),
@@ -142,8 +142,7 @@ class _QuantityDialogState extends State<_QuantityDialog> {
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
                   'Current quantity: '
-                  '${formatQuantity(widget.existingQuantity)} '
-                  '${widget.product.unit}',
+                  '${formatQuantityWithUnit(widget.existingQuantity, widget.product.unit)}',
                 ),
               ),
             const SizedBox(height: 12),

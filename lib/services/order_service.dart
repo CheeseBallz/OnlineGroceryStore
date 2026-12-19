@@ -453,9 +453,10 @@ class FirestoreOrderService implements OrderService {
     required String riderId,
     required String riderName,
   }) async {
+    final cleanRiderId = riderId.trim();
     final cleanName = riderName.trim();
-    if (riderId.trim().isEmpty || cleanName.isEmpty) {
-      throw const OrderFailure('Choose an approved, active rider first.');
+    if (cleanRiderId.isEmpty || cleanName.isEmpty) {
+      throw const OrderFailure('Choose an approved, online rider first.');
     }
     try {
       await _firestore.runTransaction((transaction) async {
@@ -471,9 +472,42 @@ class FirestoreOrderService implements OrderService {
             'Delivered or cancelled orders cannot be reassigned.',
           );
         }
+        // Read the rider's live approval and availability in the same
+        // transaction as the assignment. Firestore retries if either changes
+        // before commit, so an offline rider can never be assigned.
+        final riderRef = _firestore
+            .collection('riderRequests')
+            .doc(cleanRiderId);
+        final roleRef = _firestore.collection('roles').doc(cleanRiderId);
+        final riderSnapshot = await transaction.get(riderRef);
+        final roleSnapshot = await transaction.get(roleRef);
+        if (!riderSnapshot.exists || !roleSnapshot.exists) {
+          throw const OrderFailure('That rider is no longer available.');
+        }
+        final rider = riderSnapshot.data()!;
+        final role = roleSnapshot.data()!;
+        final approvedAndActive =
+            rider['status'] == 'approved' &&
+            rider['active'] == true &&
+            role['role'] == 'rider' &&
+            role['active'] == true;
+        if (!approvedAndActive) {
+          throw const OrderFailure(
+            'That rider is no longer approved and active.',
+          );
+        }
+        if (rider['isOnline'] != true) {
+          final storedName = rider['name'];
+          final label = storedName is String && storedName.trim().isNotEmpty
+              ? storedName.trim()
+              : cleanName;
+          throw OrderFailure(
+            '$label is offline. Only online riders can be assigned.',
+          );
+        }
         transaction.update(ref, {
           'status': OrderStatuses.assigned,
-          'riderId': riderId,
+          'riderId': cleanRiderId,
           'riderName': cleanName,
           'assignedAt': FieldValue.serverTimestamp(),
           'updatedAt': FieldValue.serverTimestamp(),

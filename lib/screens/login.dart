@@ -11,6 +11,7 @@ import '../utils/validators.dart';
 import '../widgets/brand_wordmark.dart';
 import '../widgets/gradient_button.dart';
 
+/// Sign-in screen for customers, riders, and admins.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
@@ -24,6 +25,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
 
   bool _obscurePassword = true;
+  // Used on web to pick between local and session persistence.
   bool _keepSignedIn = true;
 
   @override
@@ -33,6 +35,7 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
+  /// Validates inputs, sets web persistence, and signs the user in.
   Future<void> _submit() async {
     if (_formKey.currentState?.validate() != true) {
       return;

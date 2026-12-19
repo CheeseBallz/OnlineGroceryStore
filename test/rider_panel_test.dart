@@ -133,7 +133,15 @@ void main() {
 
       expect(find.text('Rider One'), findsOneWidget);
       expect(find.text('Approved rider'), findsOneWidget);
-      expect(find.byType(Switch), findsOneWidget);
+      final availabilitySwitch = tester.widget<Switch>(find.byType(Switch));
+      expect(availabilitySwitch.value, isTrue);
+      expect(availabilitySwitch.onChanged, isNull);
+      expect(
+        find.text(
+          'Finish or return your active delivery before going offline.',
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Delivery performance'), findsOneWidget);
       expect(find.text('Gross fees'), findsOneWidget);
       expect(
@@ -150,13 +158,13 @@ void main() {
 
       expect(find.text('••••••••••••5671'), findsOneWidget);
 
-      roleService.failNextOnline = true;
       await tester.drag(find.byType(ListView), const Offset(0, -500));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Log out'));
       await tester.pumpAndSettle();
 
-      expect(roleService.onlineWrites, [true, false]);
+      // Logout must preserve the rider's online status.
+      expect(roleService.onlineWrites, [true]);
       expect(fakeAuth.signOutCalls, 1);
     },
   );

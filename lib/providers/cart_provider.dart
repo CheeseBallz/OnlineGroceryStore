@@ -64,7 +64,8 @@ class CartProvider extends ChangeNotifier {
     }
 
     final existing = _items[index];
-    final mergedQuantity = existing.quantity + quantity;
+    // Round to 2 decimals so values like 0.1 + 0.2 never drift to 0.30000000000000004.
+    final mergedQuantity = PricingService.round2(existing.quantity + quantity);
     if (mergedQuantity > 100) {
       return false;
     }

@@ -407,10 +407,28 @@ class FirestoreRoleService implements RoleService {
     required bool online,
   }) async {
     try {
+      // Riders cannot go offline while they still have an active delivery.
+      // Admin disablement uses setRiderActive instead, so it can still override.
+      if (!online) {
+        final ordersSnapshot = await _firestore
+            .collection('orders')
+            .where('riderId', isEqualTo: uid)
+            .get();
+        final hasActiveDelivery = ordersSnapshot.docs.any(
+          (doc) => doc.data()['status'] == 'assigned',
+        );
+        if (hasActiveDelivery) {
+          throw const RoleFailure(
+            'Finish or return your active deliveries before going offline.',
+          );
+        }
+      }
       await _requests.doc(uid).update({
         'isOnline': online,
         'updatedAt': FieldValue.serverTimestamp(),
       });
+    } on RoleFailure {
+      rethrow;
     } on FirebaseException catch (error) {
       if (error.code == 'permission-denied') {
         throw const RoleFailure(

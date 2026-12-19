@@ -17,6 +17,7 @@ class Validators {
     return null;
   }
 
+  // Shared length limits that match the Firestore security rules.
   static const int maxNameLength = 100;
   static const int maxUsernameLength = 50;
   static const int maxEmailLength = 254;
@@ -26,10 +27,12 @@ class Validators {
   static const int maxLicenseLength = 50;
   static const int maxVehicleLength = 50;
 
+  /// Strips all non-digit characters (e.g. dashes/spaces from phone or CNIC).
   static String normalizeDigits(String? value) {
     return (value ?? '').replaceAll(RegExp(r'\D'), '');
   }
 
+  /// Checks customer or rider full name (2–100 chars).
   static String? name(String? value) {
     final text = value?.trim() ?? '';
     if (text.isEmpty) {
@@ -55,6 +58,7 @@ class Validators {
     return null;
   }
 
+  /// Checks Pakistani mobile format: 11 digits starting with 03.
   static String? phone(String? value) {
     final digits = normalizeDigits(value);
     if (digits.isEmpty) {
@@ -66,6 +70,7 @@ class Validators {
     return null;
   }
 
+  /// Checks CNIC format: exactly 13 digits after removing dashes.
   static String? cnic(String? value) {
     final digits = normalizeDigits(value);
     if (digits.isEmpty) {
@@ -119,6 +124,7 @@ class Validators {
     return null;
   }
 
+  /// Checks password strength: 6+ chars, at least one digit and one symbol.
   static String? password(String? value) {
     final text = value ?? '';
     if (text.isEmpty) {
@@ -194,6 +200,7 @@ class Validators {
     return null;
   }
 
+  /// Checks cart quantity: positive, at most 100, and max 2 decimal places.
   static String? quantity(String? value) {
     final text = value?.trim() ?? '';
     if (text.isEmpty) {
@@ -237,6 +244,7 @@ class Validators {
     return null;
   }
 
+  /// Checks support complaint length (1–500 chars).
   static String? complaint(String? value) {
     final text = value?.trim() ?? '';
     if (text.isEmpty) {

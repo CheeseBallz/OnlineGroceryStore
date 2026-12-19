@@ -15,6 +15,7 @@ import '../widgets/state_views.dart';
 import '../widgets/tracking_sheet.dart';
 import 'customer/customer_shell.dart';
 
+/// Confirmation screen shown right after a customer places an order.
 class OrderSuccessScreen extends StatelessWidget {
   const OrderSuccessScreen({super.key, this.order});
 
@@ -439,8 +440,7 @@ class _ItemRow extends StatelessWidget {
               ),
               const SizedBox(height: 2),
               Text(
-                '${formatQuantity(item.qty)} ${item.unit} x '
-                '${formatMoney(item.unitPrice)}',
+                '${formatMoney(item.unitPrice)} per ${item.unit}',
                 style: GoogleFonts.inter(
                   fontSize: 11.5,
                   color: AppColors.textSecondary,

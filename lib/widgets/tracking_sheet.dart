@@ -23,6 +23,7 @@ Future<void> showOrderTrackingSheet(BuildContext context, Order order) {
   );
 }
 
+/// Live bottom sheet showing map preview, status steps, rider, and bill.
 class OrderTrackingSheet extends StatefulWidget {
   const OrderTrackingSheet({super.key, required this.order});
 
@@ -33,6 +34,7 @@ class OrderTrackingSheet extends StatefulWidget {
 }
 
 class _OrderTrackingSheetState extends State<OrderTrackingSheet> {
+  // Watches just this order doc so status updates appear live in the sheet.
   late final Stream<Order?> _orderStream = context
       .read<OrderService>()
       .watchOrder(widget.order.id);

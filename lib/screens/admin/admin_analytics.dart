@@ -14,6 +14,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/app_card.dart';
 import '../../widgets/gradient_app_bar.dart';
+import '../../widgets/motion.dart';
 import '../../widgets/rider_availability_badge.dart';
 import '../../widgets/skeletons.dart';
 import '../../widgets/state_views.dart';
@@ -28,6 +29,7 @@ class AdminAnalyticsScreen extends StatefulWidget {
 }
 
 class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
+  // Cached Firestore streams shared across period switches and tabs.
   late final Stream<List<Order>> _ordersStream;
   late final Stream<List<Product>> _productsStream;
   late final Stream<List<RiderApplication>> _ridersStream;
@@ -143,6 +145,7 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
     );
   }
 
+  /// Combines the four admin streams and computes metrics for the active period.
   Widget _buildData() {
     return StreamBuilder<List<Order>>(
       stream: _ordersStream,
@@ -290,6 +293,147 @@ class _AnalyticsError extends StatelessWidget {
   }
 }
 
+/// ListView that staggers each analytics row in 25ms apart using
+/// [MotionReveal], replaying whenever its tab is opened or the period changes.
+class _StaggeredAnalyticsList extends StatefulWidget {
+  const _StaggeredAnalyticsList({
+    required this.storageKey,
+    required this.tabIndex,
+    required this.period,
+    required this.children,
+  });
+
+  final PageStorageKey<String> storageKey;
+  final int tabIndex;
+  final AnalyticsPeriod period;
+  final List<Widget> children;
+
+  @override
+  State<_StaggeredAnalyticsList> createState() =>
+      _StaggeredAnalyticsListState();
+}
+
+class _StaggeredAnalyticsListState extends State<_StaggeredAnalyticsList>
+    with SingleTickerProviderStateMixin {
+  static const int _staggerMs = 25;
+  static const int _rowDurationMs = 340;
+
+  late final AnimationController _controller;
+  TabController? _tabController;
+  int? _lastTabIndex;
+  bool _playedOnce = false;
+
+  int get _totalDurationMs {
+    final count = widget.children.length;
+    if (count <= 1) {
+      return _rowDurationMs;
+    }
+    return _rowDurationMs + (count - 1) * _staggerMs;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: Duration(milliseconds: _totalDurationMs),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final controller = DefaultTabController.maybeOf(context);
+    if (!identical(controller, _tabController)) {
+      _tabController?.removeListener(_handleTabChanged);
+      _tabController = controller;
+      _tabController?.addListener(_handleTabChanged);
+      _lastTabIndex = controller?.index;
+    }
+    if (!_playedOnce) {
+      _playedOnce = true;
+      if (controller == null || controller.index == widget.tabIndex) {
+        _play(restart: true);
+      }
+    }
+  }
+
+  void _handleTabChanged() {
+    final controller = _tabController;
+    if (controller == null || !mounted) {
+      return;
+    }
+    final nextIndex = controller.index;
+    if (nextIndex == _lastTabIndex) {
+      return;
+    }
+    _lastTabIndex = nextIndex;
+    if (nextIndex == widget.tabIndex) {
+      _play(restart: true);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _StaggeredAnalyticsList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final newDuration = Duration(milliseconds: _totalDurationMs);
+    if (_controller.duration != newDuration) {
+      _controller.duration = newDuration;
+    }
+    final isVisibleTab =
+        _tabController == null || _tabController!.index == widget.tabIndex;
+    if (oldWidget.period != widget.period && isVisibleTab) {
+      _play(restart: true);
+    }
+  }
+
+  void _play({bool restart = false}) {
+    if (prefersReducedMotion(context)) {
+      _controller.value = 1;
+      return;
+    }
+    if (restart) {
+      _controller.forward(from: 0);
+    } else {
+      _controller.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _tabController?.removeListener(_handleTabChanged);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final totalMs = _totalDurationMs.toDouble();
+    final rows = widget.children;
+    return ListView.separated(
+      key: widget.storageKey,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+      itemCount: rows.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 14),
+      itemBuilder: (context, index) {
+        final startMs = index * _staggerMs;
+        final start = (startMs / totalMs).clamp(0.0, 0.99);
+        final end = ((startMs + _rowDurationMs) / totalMs).clamp(
+          start + 0.01,
+          1.0,
+        );
+        return MotionReveal(
+          animation: _controller,
+          start: start,
+          end: end,
+          offset: const Offset(0, 14),
+          child: rows[index],
+        );
+      },
+    );
+  }
+}
+
 class _OverviewTab extends StatelessWidget {
   const _OverviewTab({required this.analytics});
 
@@ -299,9 +443,10 @@ class _OverviewTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final a = analytics;
 
-    return ListView(
-      key: const PageStorageKey<String>('analytics-overview'),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+    return _StaggeredAnalyticsList(
+      storageKey: const PageStorageKey<String>('analytics-overview'),
+      tabIndex: 0,
+      period: a.period,
       children: [
         _AnalyticsSection(
           title: 'Live operations',
@@ -341,7 +486,6 @@ class _OverviewTab extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 14),
         _KpiGrid(
           items: [
             _KpiData(
@@ -382,7 +526,6 @@ class _OverviewTab extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 14),
         _AnalyticsSection(
           title: 'Order outcomes',
           subtitle: 'Orders placed in the selected period',
@@ -401,7 +544,7 @@ class _OverviewTab extends StatelessWidget {
             ],
           ),
         ),
-        _AnalyticsNote(analytics: a),
+        if (a.missingCreatedAtOrders > 0) _AnalyticsNote(analytics: a),
       ],
     );
   }
@@ -428,9 +571,10 @@ class _SalesTab extends StatelessWidget {
               .map((category) => category.revenue)
               .reduce((a, b) => a > b ? a : b);
 
-    return ListView(
-      key: const PageStorageKey<String>('analytics-sales'),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+    return _StaggeredAnalyticsList(
+      storageKey: const PageStorageKey<String>('analytics-sales'),
+      tabIndex: 1,
+      period: a.period,
       children: [
         _KpiGrid(
           items: [
@@ -460,7 +604,6 @@ class _SalesTab extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 14),
         _AnalyticsSection(
           title: 'Top products',
           subtitle: 'Delivered orders in the selected period',
@@ -498,7 +641,6 @@ class _SalesTab extends StatelessWidget {
                   ],
                 ),
         ),
-        const SizedBox(height: 14),
         _AnalyticsSection(
           title: 'Category sales',
           subtitle: 'Approximate: joined to current catalog categories',
@@ -519,7 +661,7 @@ class _SalesTab extends StatelessWidget {
                   ],
                 ),
         ),
-        _AnalyticsNote(analytics: a),
+        if (a.missingCreatedAtOrders > 0) _AnalyticsNote(analytics: a),
       ],
     );
   }
@@ -539,9 +681,10 @@ class _DeliveriesTab extends StatelessWidget {
               .map((reason) => reason.count)
               .reduce((a, b) => a > b ? a : b);
 
-    return ListView(
-      key: const PageStorageKey<String>('analytics-deliveries'),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+    return _StaggeredAnalyticsList(
+      storageKey: const PageStorageKey<String>('analytics-deliveries'),
+      tabIndex: 2,
+      period: a.period,
       children: [
         _KpiGrid(
           items: [
@@ -583,7 +726,6 @@ class _DeliveriesTab extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 14),
         _AnalyticsSection(
           title: 'Timing and fees',
           subtitle: 'Delivered orders in the selected period',
@@ -601,7 +743,6 @@ class _DeliveriesTab extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 14),
         _AnalyticsSection(
           title: 'Return reasons',
           subtitle: 'Failed delivery attempts in the selected period',
@@ -622,7 +763,6 @@ class _DeliveriesTab extends StatelessWidget {
                   ],
                 ),
         ),
-        const SizedBox(height: 14),
         _AnalyticsSection(
           title: 'Distance mix',
           subtitle: 'Delivered orders by stored delivery distance',
@@ -641,7 +781,6 @@ class _DeliveriesTab extends StatelessWidget {
                   ],
                 ),
         ),
-        const SizedBox(height: 14),
         _AnalyticsSection(
           title: 'Live backlog',
           subtitle: 'Current delivery queue • ignores the selected period',
@@ -669,7 +808,6 @@ class _DeliveriesTab extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 14),
         _AnalyticsSection(
           title: 'Rider activity',
           subtitle: 'Selected period activity plus live availability',
@@ -686,7 +824,7 @@ class _DeliveriesTab extends StatelessWidget {
                   ],
                 ),
         ),
-        _AnalyticsNote(analytics: a),
+        if (a.missingCreatedAtOrders > 0) _AnalyticsNote(analytics: a),
       ],
     );
   }
@@ -707,9 +845,10 @@ class _CustomersTab extends StatelessWidget {
               .map((customer) => customer.spend)
               .reduce((a, b) => a > b ? a : b);
 
-    return ListView(
-      key: const PageStorageKey<String>('analytics-customers'),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+    return _StaggeredAnalyticsList(
+      storageKey: const PageStorageKey<String>('analytics-customers'),
+      tabIndex: 3,
+      period: a.period,
       children: [
         _KpiGrid(
           items: [
@@ -751,7 +890,6 @@ class _CustomersTab extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 14),
         _AnalyticsSection(
           title: 'Top customers',
           subtitle: 'Delivered spend in the selected period',
@@ -788,7 +926,6 @@ class _CustomersTab extends StatelessWidget {
                   ],
                 ),
         ),
-        const SizedBox(height: 14),
         _AnalyticsSection(
           title: 'Customer support',
           subtitle: 'Complaints in the selected period • unresolved is live',
@@ -820,7 +957,7 @@ class _CustomersTab extends StatelessWidget {
             ],
           ),
         ),
-        _AnalyticsNote(analytics: a),
+        if (a.missingCreatedAtOrders > 0) _AnalyticsNote(analytics: a),
       ],
     );
   }
@@ -1305,14 +1442,14 @@ class _AnalyticsNote extends StatelessWidget {
     if (missing <= 0) {
       return const SizedBox.shrink();
     }
-    return Padding(
-      padding: const EdgeInsets.only(top: 14),
-      child: Text(
-        '$missing order${missing == 1 ? '' : 's'} '
-        '${missing == 1 ? 'has' : 'have'} no creation timestamp and '
-        '${missing == 1 ? 'is' : 'are'} excluded from date-filtered views.',
-        style: Theme.of(context).textTheme.bodySmall
-            ?.copyWith(fontSize: 11, height: 1.4, color: AppColors.textHint),
+    return Text(
+      '$missing order${missing == 1 ? '' : 's'} '
+      '${missing == 1 ? 'has' : 'have'} no creation timestamp and '
+      '${missing == 1 ? 'is' : 'are'} excluded from date-filtered views.',
+      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+        fontSize: 11,
+        height: 1.4,
+        color: AppColors.textHint,
       ),
     );
   }

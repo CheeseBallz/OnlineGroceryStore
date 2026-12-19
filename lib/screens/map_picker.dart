@@ -85,6 +85,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     _mapController.move(point, zoom);
   }
 
+  /// Calculates road distance and address for the selected pin, then returns it.
   Future<void> _confirm() async {
     if (_resolving || _locating) {
       return;
@@ -117,6 +118,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     }
   }
 
+  /// Centers the pin on the device's GPS position and clears old search results.
   Future<void> _useCurrentLocation() async {
     if (_locating || _resolving) {
       return;

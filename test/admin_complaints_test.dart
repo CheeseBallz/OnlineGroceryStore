@@ -6,11 +6,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 import 'package:onlinegrocerystore/models/complaint.dart';
+import 'package:onlinegrocerystore/models/user_profile.dart';
 import 'package:onlinegrocerystore/screens/admin/admin_complaints.dart';
+import 'package:onlinegrocerystore/services/auth_service.dart';
 import 'package:onlinegrocerystore/services/complaint_service.dart';
 import 'package:onlinegrocerystore/theme/app_theme.dart';
 
 void main() {
+  Widget wrapScreen(ComplaintService complaints, [AuthService? auth]) {
+    return MultiProvider(
+      providers: [
+        Provider<ComplaintService>.value(value: complaints),
+        Provider<AuthService>.value(value: auth ?? _FakeAuthService()),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const AdminComplaintsScreen(),
+      ),
+    );
+  }
+
   testWidgets(
     'admin complaints are numbered and open an independent detail page',
     (tester) async {
@@ -34,15 +49,7 @@ void main() {
         ),
       ]);
 
-      await tester.pumpWidget(
-        Provider<ComplaintService>.value(
-          value: service,
-          child: MaterialApp(
-            theme: AppTheme.light(),
-            home: const AdminComplaintsScreen(),
-          ),
-        ),
-      );
+      await tester.pumpWidget(wrapScreen(service));
       await tester.pumpAndSettle();
 
       expect(find.text('#1'), findsOneWidget);
@@ -87,15 +94,7 @@ void main() {
       ),
     ]);
 
-    await tester.pumpWidget(
-      Provider<ComplaintService>.value(
-        value: service,
-        child: MaterialApp(
-          theme: AppTheme.light(),
-          home: const AdminComplaintsScreen(),
-        ),
-      ),
-    );
+    await tester.pumpWidget(wrapScreen(service));
     await tester.pumpAndSettle();
 
     expect(find.text('CMP-AB12CD34'), findsOneWidget);
@@ -131,15 +130,7 @@ void main() {
       ),
     ]);
 
-    await tester.pumpWidget(
-      Provider<ComplaintService>.value(
-        value: service,
-        child: MaterialApp(
-          theme: AppTheme.light(),
-          home: const AdminComplaintsScreen(),
-        ),
-      ),
-    );
+    await tester.pumpWidget(wrapScreen(service));
     await tester.pumpAndSettle();
 
     expect(find.text('All (2)'), findsOneWidget);
@@ -167,7 +158,7 @@ void main() {
     expect(find.text('Open issue.'), findsNothing);
   });
 
-  testWidgets('complaint detail copies its ticket code and customer UID', (
+  testWidgets('complaint detail copies its ticket code and customer email', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -199,18 +190,13 @@ void main() {
       ),
     ]);
 
-    await tester.pumpWidget(
-      Provider<ComplaintService>.value(
-        value: service,
-        child: MaterialApp(
-          theme: AppTheme.light(),
-          home: const AdminComplaintsScreen(),
-        ),
-      ),
-    );
+    await tester.pumpWidget(wrapScreen(service));
     await tester.pumpAndSettle();
+    expect(find.text('Customer: customer.a@gmail.com'), findsOneWidget);
     await tester.tap(find.text('CMP-AB12CD34'));
     await tester.pumpAndSettle();
+    expect(find.text('Customer email'), findsOneWidget);
+    expect(find.text('customer.a@gmail.com'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Copy ticket code'));
     await tester.pumpAndSettle();
@@ -222,11 +208,58 @@ void main() {
         .clearSnackBars();
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Copy customer UID'));
+    await tester.tap(find.byTooltip('Copy customer email'));
     await tester.pumpAndSettle();
-    expect(copied, ['CMP-AB12CD34', 'customer-a']);
-    expect(find.text('Customer UID copied.'), findsOneWidget);
+    expect(copied, ['CMP-AB12CD34', 'customer.a@gmail.com']);
+    expect(find.text('Customer email copied.'), findsOneWidget);
   });
+}
+
+class _FakeAuthService extends AuthService {
+  final Map<String, UserProfile> _profiles = const {
+    'customer-a': UserProfile(
+      name: 'Customer A',
+      email: 'customer.a@gmail.com',
+    ),
+    'customer-b': UserProfile(
+      name: 'Customer B',
+      email: 'customer.b@gmail.com',
+    ),
+  };
+
+  @override
+  Stream<AuthUser?> get authStateChanges => const Stream<AuthUser?>.empty();
+
+  @override
+  AuthUser? get currentUser => null;
+
+  @override
+  Future<UserProfile?> fetchProfile(String uid) async => _profiles[uid];
+
+  @override
+  Future<AuthUser> signIn({required String email, required String password}) =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> signOut() => throw UnimplementedError();
+
+  @override
+  Future<AuthUser> signUp({
+    required String name,
+    required String email,
+    required String username,
+    required String password,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> sendPasswordResetEmail(String email) =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) => throw UnimplementedError();
 }
 
 class _FakeComplaintService extends ComplaintService {

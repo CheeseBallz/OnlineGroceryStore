@@ -29,6 +29,7 @@ class _SubmitComplaintScreenState extends State<SubmitComplaintScreen> {
     super.dispose();
   }
 
+  /// Validates and saves the complaint, then shows its generated ticket code.
   Future<void> _submitComplaint() async {
     if (_complaintFormKey.currentState?.validate() != true) {
       return;

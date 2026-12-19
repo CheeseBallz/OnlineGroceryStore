@@ -56,7 +56,8 @@ class AppRoutes {
         );
       case profile:
         return MaterialPageRoute<dynamic>(
-          builder: (_) => const CustomerShell(initialIndex: 4),
+          builder: (_) =>
+              const CustomerShell(initialIndex: CustomerShell.profileTab),
           settings: settings,
         );
       case storeMenu:
@@ -75,12 +76,14 @@ class AppRoutes {
         );
       case cart:
         return MaterialPageRoute<dynamic>(
-          builder: (_) => const CustomerShell(initialIndex: 2),
+          builder: (_) =>
+              const CustomerShell(initialIndex: CustomerShell.cartTab),
           settings: settings,
         );
       case support:
         return MaterialPageRoute<dynamic>(
-          builder: (_) => const CustomerShell(initialIndex: 3),
+          builder: (_) =>
+              const CustomerShell(initialIndex: CustomerShell.supportTab),
           settings: settings,
         );
       case submitComplaint:
