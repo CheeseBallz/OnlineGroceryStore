@@ -78,18 +78,23 @@ class OrderDetailsView extends StatelessWidget {
     required this.order,
     this.actions,
     this.showInternal = false,
+    this.showDeliveryAttempts = false,
   });
 
   final Order order;
   final Widget? actions;
 
-  /// Shows weight/line surcharge inputs and delivery attempts. Only for
-  /// admin/rider screens, never the customer bill.
+  /// Shows weight/line surcharge inputs. Only for admin/rider screens, never
+  /// the customer bill.
   final bool showInternal;
+
+  /// Shows failed delivery attempts. Only for admin order details.
+  final bool showDeliveryAttempts;
 
   @override
   Widget build(BuildContext context) {
     final riderName = order.riderName?.trim() ?? '';
+    final isSummary = order.isSummary;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
       children: [
@@ -154,80 +159,135 @@ class OrderDetailsView extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 16),
-        const SectionHeader(title: 'Customer'),
-        const SizedBox(height: 8),
-        AppCard(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            children: [
-              _row(
-                'Name',
-                order.customerName.isEmpty ? '—' : order.customerName,
-              ),
-              _row(
-                'Phone',
-                order.customerPhone.isEmpty ? '—' : order.customerPhone,
-              ),
-              _row(
-                'Payment',
-                order.paymentMethod == 'cod'
-                    ? 'Cash on Delivery'
-                    : 'Card (simulated)',
-                last: true,
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        const SectionHeader(title: 'Delivery'),
-        const SizedBox(height: 8),
-        AppCard(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            children: [
-              _row('Address', order.deliveryAddress),
-              _row('Billing address', order.billingAddress),
-              _row('Road distance', formatDistance(order.distanceKm)),
-              if (riderName.isNotEmpty) _row('Rider', riderName),
-              if (showInternal) ...[
-                _row(
-                  'Total weight',
-                  '${formatQuantity(order.totalWeightKg)} kg',
+        if (isSummary) ...[
+          const SizedBox(height: 16),
+          AppCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.lock_outline_rounded,
+                      size: 18,
+                      color: AppColors.forest,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Customer details are private until you accept',
+                        style: GoogleFonts.poppins(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.charcoal,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                _row('Distinct lines', '${order.lineCount}'),
+                const SizedBox(height: 8),
+                Text(
+                  'Available orders show only delivery fee, total, distance and '
+                  'line count. Accepting this order assigns it to you and '
+                  'unlocks the customer name, phone, address and items.',
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    height: 1.4,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const Divider(height: 24),
+                _row('Road distance', formatDistance(order.distanceKm)),
+                _row('Item lines', '${order.lineCount}', last: true),
               ],
-            ],
+            ),
           ),
-        ),
+        ] else ...[
+          const SizedBox(height: 16),
+          const SectionHeader(title: 'Customer'),
+          const SizedBox(height: 8),
+          AppCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                _row(
+                  'Name',
+                  order.customerName.isEmpty ? '—' : order.customerName,
+                ),
+                _row(
+                  'Phone',
+                  order.customerPhone.isEmpty ? '—' : order.customerPhone,
+                ),
+                _row(
+                  'Payment method',
+                  order.paymentMethod == 'cod'
+                      ? 'Cash on Delivery'
+                      : 'Card (simulated)',
+                ),
+                _row(
+                  'Payment status',
+                  PaymentStatuses.label(order.effectivePaymentStatus),
+                  last: true,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          const SectionHeader(title: 'Delivery'),
+          const SizedBox(height: 8),
+          AppCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                _row('Address', order.deliveryAddress),
+                _row('Billing address', order.billingAddress),
+                _row('Road distance', formatDistance(order.distanceKm)),
+                if (riderName.isNotEmpty) _row('Rider', riderName),
+                if (showInternal) ...[
+                  _row(
+                    'Total weight',
+                    '${formatQuantity(order.totalWeightKg)} kg',
+                  ),
+                  _row('Distinct lines', '${order.lineCount}'),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          const SectionHeader(title: 'Items'),
+          const SizedBox(height: 8),
+          AppCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                for (var i = 0; i < order.items.length; i++) ...[
+                  _itemRow(order.items[i]),
+                  if (i < order.items.length - 1) const Divider(height: 18),
+                ],
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 16),
-        const SectionHeader(title: 'Items'),
-        const SizedBox(height: 8),
         AppCard(
           padding: const EdgeInsets.all(16),
           child: Column(
             children: [
-              for (var i = 0; i < order.items.length; i++) ...[
-                _itemRow(order.items[i]),
-                if (i < order.items.length - 1) const Divider(height: 18),
+              if (!isSummary) ...[
+                _moneyRow('Subtotal', order.subtotal),
+                const SizedBox(height: 6),
               ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        AppCard(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            children: [
-              _moneyRow('Subtotal', order.subtotal),
-              const SizedBox(height: 6),
               _moneyRow('Delivery fee', order.deliveryFee),
               const Divider(height: 22),
               _moneyRow('Total', order.total, emphasize: true),
             ],
           ),
         ),
-        if (showInternal && order.deliveryAttempts.isNotEmpty) ...[
+        if (!isSummary &&
+            showInternal &&
+            showDeliveryAttempts &&
+            order.deliveryAttempts.isNotEmpty) ...[
           const SizedBox(height: 16),
           const SectionHeader(title: 'Failed delivery attempts'),
           const SizedBox(height: 8),

@@ -16,10 +16,58 @@ import 'package:onlinegrocerystore/services/complaint_service.dart';
 import 'package:onlinegrocerystore/services/order_service.dart';
 import 'package:onlinegrocerystore/services/pricing_service.dart';
 import 'package:onlinegrocerystore/theme/app_theme.dart';
+import 'package:onlinegrocerystore/widgets/gradient_button.dart';
 import 'package:onlinegrocerystore/widgets/motion.dart';
 import 'package:provider/provider.dart';
 
+import 'fixtures/products.dart';
+
 void main() {
+  testWidgets(
+    'Home pins a compact delivery bar after the header scrolls away',
+    (tester) async {
+      await _pumpShell(tester, physicalSize: const Size(1440, 1600));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('home-sticky-header')), findsNothing);
+      final intro = revealWidget(tester, 'home-motion-header').animation;
+      final scroll = find.byKey(const ValueKey('home-scroll'));
+
+      await tester.drag(scroll, const Offset(0, -300));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('home-sticky-header')), findsOneWidget);
+      final switcher = tester.widget<AnimatedSwitcher>(
+        find.ancestor(
+          of: find.byKey(const ValueKey('home-sticky-header')),
+          matching: find.byType(AnimatedSwitcher),
+        ),
+      );
+      expect(switcher.duration, const Duration(milliseconds: 300));
+      final slide = tester.widget<SlideTransition>(
+        find
+            .ancestor(
+              of: find.byKey(const ValueKey('home-sticky-header')),
+              matching: find.byType(SlideTransition),
+            )
+            .first,
+      );
+      expect(slide.position.value.dy, lessThan(0));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('home-sticky-header')), findsOneWidget);
+      final stickyRect = tester.getRect(
+        find.byKey(const ValueKey('home-sticky-header')),
+      );
+      expect(stickyRect.top, 0);
+      expect(stickyRect.bottom, lessThan(100));
+      expect(intro.value, 1);
+
+      await tester.drag(scroll, const Offset(0, 400));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('home-sticky-header')), findsNothing);
+    },
+  );
+
   testWidgets('horizontal swipes and nav taps stay in sync', (tester) async {
     await _pumpShell(tester);
     await tester.pumpAndSettle();
@@ -93,41 +141,104 @@ void main() {
     },
   );
 
-  testWidgets('Home reveals with a top-down mask on every activation', (
-    tester,
-  ) async {
+  testWidgets('Home slides contents in once on first open', (tester) async {
     final fixture = await _pumpShell(tester);
 
-    // First Home display.
-    expect(find.byKey(const ValueKey('home-reveal-mask')), findsOneWidget);
-    expect(
-      tester
-          .widget<ShaderMask>(find.byKey(const ValueKey('home-reveal-mask')))
-          .blendMode,
-      BlendMode.dstIn,
-    );
-    await tester.pump(const Duration(milliseconds: 180));
-    expect(find.byKey(const ValueKey('home-reveal-mask')), findsOneWidget);
-    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('home-reveal-mask')), findsNothing);
+    expect(find.byType(ShaderMask), findsNothing);
 
-    // Refreshing catalog data while Home is active must not replay the wipe.
+    final header = revealWidget(tester, 'home-motion-header');
+    final promo = revealWidget(tester, 'home-motion-promo');
+    final freshHeader = revealWidget(tester, 'home-motion-fresh-header');
+    final productsState = revealWidget(tester, 'home-motion-products-state');
+
+    expect(header.animation.value, lessThan(1));
+    expect(promo.animation, same(header.animation));
+    expect(freshHeader.animation, same(header.animation));
+    expect(productsState.animation, same(header.animation));
+    expect(header.offset.dy, greaterThan(0));
+    expect(promo.offset.dy, greaterThan(0));
+    expect(freshHeader.offset.dy, greaterThan(0));
+    expect(productsState.offset.dy, greaterThan(0));
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('home-motion-header')),
+        matching: find.byType(Opacity),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.pump(const Duration(milliseconds: 180));
+    final progress = revealWidget(tester, 'home-motion-header').animation.value;
+    expect(progress, greaterThan(0));
+    expect(progress, lessThan(1));
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('home-motion-header')),
+        matching: find.byType(Opacity),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.pumpAndSettle();
+    expect(revealWidget(tester, 'home-motion-header').animation.value, 1);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('home-motion-header')),
+        matching: find.byType(Opacity),
+      ),
+      findsNothing,
+    );
+
+    // Catalog refreshes while Home is active must not replay the entrance.
     fixture.catalog.refresh();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.byKey(const ValueKey('home-reveal-mask')), findsNothing);
+    expect(revealWidget(tester, 'home-motion-header').animation.value, 1);
 
     await tester.tap(find.text('Orders'));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('home-reveal-mask')), findsNothing);
+    expect(find.text('My orders'), findsOneWidget);
 
-    // Returning Home plays the reveal again.
+    // Previewing Home during a swipe must not restart the one-time entrance.
+    final pageView = find.byType(PageView);
+    final gesture = await tester.startGesture(tester.getCenter(pageView));
+    await gesture.moveBy(const Offset(120, 0));
+    await tester.pump();
+    final previewHeader = tester.widget<MotionReveal>(
+      find.byKey(const ValueKey('home-motion-header'), skipOffstage: false),
+    );
+    expect(previewHeader.animation.value, 1);
+    expect(
+      find.descendant(
+        of: find.byKey(
+          const ValueKey('home-motion-header'),
+          skipOffstage: false,
+        ),
+        matching: find.byType(Opacity, skipOffstage: false),
+      ),
+      findsNothing,
+    );
+    await gesture.moveBy(const Offset(-120, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.text('My orders'), findsOneWidget);
+
+    // Returning Home must not replay the entrance either.
     await tester.tap(find.text('Home'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 120));
-    expect(find.byKey(const ValueKey('home-reveal-mask')), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 140));
+    expect(revealWidget(tester, 'home-motion-header').animation.value, 1);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('home-motion-header')),
+        matching: find.byType(Opacity),
+      ),
+      findsNothing,
+    );
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('home-reveal-mask')), findsNothing);
+    expect(find.text('Deliver to'), findsOneWidget);
   });
 
   testWidgets(
@@ -195,12 +306,58 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Shop floating cart bar and Cart checkout panel sit 4px above the nav pill',
+    (tester) async {
+      final fixture = await _pumpShell(tester);
+      await tester.pumpAndSettle();
+      fixture.cart.addItem(testApple, 1);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Search fruits, milk, bread...'));
+      await tester.pumpAndSettle();
+
+      final navRect = tester.getRect(
+        find.byKey(const ValueKey('customer-nav-pill')),
+      );
+      final cartBarRect = tester.getRect(
+        find.byKey(const ValueKey('cart-bar')),
+      );
+      expect(navRect.top - cartBarRect.bottom, closeTo(4, 0.01));
+
+      await tester.tap(find.text('Cart'));
+      await tester.pumpAndSettle();
+      final totalsRect = tester.getRect(
+        find.byKey(const ValueKey('cart-totals-bar')),
+      );
+      final updatedNavRect = tester.getRect(
+        find.byKey(const ValueKey('customer-nav-pill')),
+      );
+      expect(updatedNavRect.top - totalsRect.bottom, closeTo(4, 0.01));
+      final checkoutButton = tester.getRect(
+        find.ancestor(
+          of: find.text('Proceed to checkout'),
+          matching: find.byType(GradientButton),
+        ),
+      );
+      expect(updatedNavRect.top - checkoutButton.bottom, closeTo(18, 0.5));
+    },
+  );
+
   testWidgets('reduced motion jumps Home and Profile motion to final state', (
     tester,
   ) async {
     await _pumpShell(tester, disableAnimations: true);
 
     expect(find.byKey(const ValueKey('home-reveal-mask')), findsNothing);
+    expect(find.byType(ShaderMask), findsNothing);
+    expect(revealWidget(tester, 'home-motion-header').animation.value, 1);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('home-motion-header')),
+        matching: find.byType(Opacity),
+      ),
+      findsNothing,
+    );
     expect(find.text('Deliver to'), findsOneWidget);
 
     await tester.tap(find.text('Profile'));
@@ -226,13 +383,14 @@ MotionReveal revealWidget(WidgetTester tester, String key) {
 Future<_ShellFixture> _pumpShell(
   WidgetTester tester, {
   bool disableAnimations = false,
+  Size physicalSize = const Size(1440, 3200),
 }) async {
   if (disableAnimations) {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
   }
-  tester.view.physicalSize = const Size(1440, 3200);
+  tester.view.physicalSize = physicalSize;
   tester.view.devicePixelRatio = 3.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -359,9 +517,6 @@ class _FakeCatalogService extends CatalogService {
 
   @override
   Future<void> setActive(String id, bool active) async {}
-
-  @override
-  Future<int> seedDefaults(List<Product> products) async => 0;
 }
 
 class _FakeOrderService extends OrderService {

@@ -17,27 +17,57 @@ class Validators {
     return null;
   }
 
+  static const int maxNameLength = 100;
+  static const int maxUsernameLength = 50;
+  static const int maxEmailLength = 254;
+  static const int maxAddressLength = 300;
+  static const int maxComplaintLength = 500;
+  static const int maxReasonLength = 300;
+  static const int maxLicenseLength = 50;
+  static const int maxVehicleLength = 50;
+
+  static String normalizeDigits(String? value) {
+    return (value ?? '').replaceAll(RegExp(r'\D'), '');
+  }
+
   static String? name(String? value) {
-    return requiredText(value, message: 'Name is required.');
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) {
+      return 'Name is required.';
+    }
+    if (text.length < 2) {
+      return 'Name must be at least 2 characters.';
+    }
+    if (text.length > maxNameLength) {
+      return 'Name cannot exceed $maxNameLength characters.';
+    }
+    return null;
   }
 
   static String? username(String? value) {
-    return requiredText(value, message: 'Username is required.');
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) {
+      return 'Username is required.';
+    }
+    if (text.length > maxUsernameLength) {
+      return 'Username cannot exceed $maxUsernameLength characters.';
+    }
+    return null;
   }
 
   static String? phone(String? value) {
-    final digits = (value ?? '').replaceAll(RegExp(r'\D'), '');
+    final digits = normalizeDigits(value);
     if (digits.isEmpty) {
       return 'Phone number is required.';
     }
-    if (digits.length != 11) {
-      return 'Phone number must be exactly 11 digits.';
+    if (!RegExp(r'^03\d{9}$').hasMatch(digits)) {
+      return 'Phone number must be 11 digits starting with 03.';
     }
     return null;
   }
 
   static String? cnic(String? value) {
-    final digits = (value ?? '').replaceAll(RegExp(r'\D'), '');
+    final digits = normalizeDigits(value);
     if (digits.isEmpty) {
       return 'CNIC is required.';
     }
@@ -55,6 +85,9 @@ class Validators {
     if (text.length < 4) {
       return 'Enter a valid license number.';
     }
+    if (text.length > maxLicenseLength) {
+      return 'License number cannot exceed $maxLicenseLength characters.';
+    }
     return null;
   }
 
@@ -66,6 +99,9 @@ class Validators {
     if (text.length < 3) {
       return 'Enter a valid vehicle number.';
     }
+    if (text.length > maxVehicleLength) {
+      return 'Vehicle number cannot exceed $maxVehicleLength characters.';
+    }
     return null;
   }
 
@@ -73,6 +109,9 @@ class Validators {
     final text = value?.trim() ?? '';
     if (text.isEmpty) {
       return 'Email is required.';
+    }
+    if (text.length > maxEmailLength) {
+      return 'Email address cannot exceed $maxEmailLength characters.';
     }
     if (!_emailPattern.hasMatch(text)) {
       return 'Enter a valid email address.';
@@ -138,6 +177,20 @@ class Validators {
     if (text.length < 5) {
       return 'Address must be at least 5 characters.';
     }
+    if (text.length > maxAddressLength) {
+      return 'Address cannot exceed $maxAddressLength characters.';
+    }
+    return null;
+  }
+
+  static String? returnReason(String? value) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) {
+      return 'Please enter a reason for returning this order.';
+    }
+    if (text.length > maxReasonLength) {
+      return 'Reason cannot exceed $maxReasonLength characters.';
+    }
     return null;
   }
 
@@ -189,8 +242,8 @@ class Validators {
     if (text.isEmpty) {
       return 'Complaint or query cannot be empty.';
     }
-    if (text.length > 100) {
-      return 'Complaint or query cannot exceed 100 characters.';
+    if (text.length > maxComplaintLength) {
+      return 'Complaint or query cannot exceed $maxComplaintLength characters.';
     }
     return null;
   }

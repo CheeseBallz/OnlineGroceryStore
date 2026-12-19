@@ -1,40 +1,135 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../data/catalog.dart';
 import '../../models/product.dart';
 import '../../services/catalog_service.dart';
 import '../../theme/app_colors.dart';
+import '../../theme/category_style.dart';
 import '../../utils/formatters.dart';
 import '../../utils/validators.dart';
 import '../../widgets/app_card.dart';
 import '../../widgets/gradient_app_bar.dart';
 import '../../widgets/gradient_button.dart';
+import '../../widgets/pill_segmented_control.dart';
 import '../../widgets/product_image.dart';
 import '../../widgets/skeletons.dart';
 import '../../widgets/state_views.dart';
 
-class AdminProductsScreen extends StatelessWidget {
+enum _ProductFilter { all, visible, hidden }
+
+class AdminProductsScreen extends StatefulWidget {
   const AdminProductsScreen({super.key});
 
-  Future<void> _seed(BuildContext context) async {
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final count = await context.read<CatalogService>().seedDefaults(
-        catalogSeed,
-      );
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            count == 0
-                ? 'The catalog already has products.'
-                : 'Seeded $count starter products.',
-          ),
-        ),
-      );
-    } on CatalogFailure catch (failure) {
-      messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+  @override
+  State<AdminProductsScreen> createState() => _AdminProductsScreenState();
+}
+
+class _AdminProductsScreenState extends State<AdminProductsScreen> {
+  bool _busy = false;
+  late final Stream<List<Product>> _productsStream;
+  late final TextEditingController _searchController;
+  _ProductFilter _filter = _ProductFilter.all;
+  String _query = '';
+  final Set<String> _expandedCategories = <String>{};
+  final Set<String> _collapsedDuringSearch = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _productsStream = context.read<CatalogService>().watchAllProducts();
+    _searchController = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  bool _matchesQuery(Product product) {
+    final query = _query.trim().toLowerCase();
+    if (query.isEmpty) {
+      return true;
     }
+    return product.name.toLowerCase().contains(query) ||
+        product.category.toLowerCase().contains(query) ||
+        product.unit.toLowerCase().contains(query);
+  }
+
+  bool _matchesFilter(Product product) {
+    switch (_filter) {
+      case _ProductFilter.all:
+        return true;
+      case _ProductFilter.visible:
+        return product.active;
+      case _ProductFilter.hidden:
+        return !product.active;
+    }
+  }
+
+  bool get _isSearching => _query.trim().isNotEmpty;
+
+  bool _isCategoryExpanded(String category) {
+    return _isSearching
+        ? !_collapsedDuringSearch.contains(category)
+        : _expandedCategories.contains(category);
+  }
+
+  void _updateQuery(String value) {
+    setState(() {
+      _query = value;
+      _collapsedDuringSearch.clear();
+    });
+  }
+
+  void _updateFilter(_ProductFilter value) {
+    setState(() {
+      _filter = value;
+      _collapsedDuringSearch.clear();
+    });
+  }
+
+  void _toggleCategory(String category) {
+    setState(() {
+      if (_isSearching) {
+        if (_collapsedDuringSearch.contains(category)) {
+          _collapsedDuringSearch.remove(category);
+        } else {
+          _collapsedDuringSearch.add(category);
+        }
+      } else if (_expandedCategories.contains(category)) {
+        _expandedCategories.remove(category);
+      } else {
+        _expandedCategories.add(category);
+      }
+    });
+  }
+
+  void _setAllCategoriesExpanded(
+    List<_ProductCategoryGroup> groups,
+    bool expanded,
+  ) {
+    setState(() {
+      if (_isSearching) {
+        _collapsedDuringSearch.clear();
+        if (!expanded) {
+          _collapsedDuringSearch.addAll(groups.map((group) => group.name));
+        }
+      } else if (expanded) {
+        _expandedCategories.addAll(groups.map((group) => group.name));
+      } else {
+        _expandedCategories.removeAll(groups.map((group) => group.name));
+      }
+    });
+  }
+
+  void _clearFilters() {
+    _searchController.clear();
+    setState(() {
+      _query = '';
+      _filter = _ProductFilter.all;
+      _collapsedDuringSearch.clear();
+    });
   }
 
   Future<void> _toggleActive(
@@ -42,9 +137,18 @@ class AdminProductsScreen extends StatelessWidget {
     Product product,
     bool active,
   ) async {
+    if (_busy) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+    });
     final messenger = ScaffoldMessenger.of(context);
     try {
       await context.read<CatalogService>().setActive(product.id, active);
+      if (!mounted) {
+        return;
+      }
       messenger.showSnackBar(
         SnackBar(
           content: Text(
@@ -55,13 +159,28 @@ class AdminProductsScreen extends StatelessWidget {
         ),
       );
     } on CatalogFailure catch (failure) {
+      if (!mounted) {
+        return;
+      }
       messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not change the product status.')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+        });
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final catalogService = context.read<CatalogService>();
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: const GradientAppBar(title: 'Products'),
@@ -79,7 +198,7 @@ class AdminProductsScreen extends StatelessWidget {
       body: SafeArea(
         top: false,
         child: StreamBuilder<List<Product>>(
-          stream: catalogService.watchAllProducts(),
+          stream: _productsStream,
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
               return const ListSkeleton(itemCount: 5, itemHeight: 108);
@@ -91,31 +210,408 @@ class AdminProductsScreen extends StatelessWidget {
             }
             final products = snapshot.data ?? const <Product>[];
             if (products.isEmpty) {
-              return AppEmptyState(
-                emoji: '📦',
-                title: 'The Firestore catalog is empty.',
-                message: 'Seed the 20 starter products, then edit them.',
-                actionLabel: 'Seed starter catalog',
-                onAction: () => _seed(context),
+              return const AppEmptyState(
+                icon: Icons.inventory_2_outlined,
+                title: 'No products yet',
+                message: 'Tap Add product to create your first catalog item.',
               );
             }
-            return ListView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 104),
-              itemCount: products.length,
-              itemBuilder: (context, index) {
-                final product = products[index];
-                return _ProductAdminCard(
-                  product: product,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => AdminProductFormScreen(product: product),
+
+            final visibleCount = products
+                .where((product) => product.active)
+                .length;
+            final hiddenCount = products.length - visibleCount;
+            final searched = products
+                .where(_matchesQuery)
+                .toList(growable: false);
+            final filtered = searched
+                .where(_matchesFilter)
+                .toList(growable: false);
+            final hasActiveFilters =
+                _query.trim().isNotEmpty || _filter != _ProductFilter.all;
+            final groups = filtered.isEmpty
+                ? const <_ProductCategoryGroup>[]
+                : _groupProducts(filtered);
+            final allExpanded =
+                groups.isNotEmpty &&
+                groups.every((group) => _isCategoryExpanded(group.name));
+
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                  child: Column(
+                    children: [
+                      TextField(
+                        controller: _searchController,
+                        onChanged: _updateQuery,
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          hintText: 'Search products or categories',
+                          prefixIcon: const Icon(
+                            Icons.search_rounded,
+                            size: 20,
+                          ),
+                          suffixIcon: _query.trim().isEmpty
+                              ? null
+                              : IconButton(
+                                  tooltip: 'Clear search',
+                                  onPressed: () {
+                                    _searchController.clear();
+                                    _updateQuery('');
+                                  },
+                                  icon: const Icon(
+                                    Icons.close_rounded,
+                                    size: 19,
+                                  ),
+                                ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      PillSegmentedControl<_ProductFilter>(
+                        segments: [
+                          PillSegment(
+                            value: _ProductFilter.all,
+                            label: 'All (${products.length})',
+                          ),
+                          PillSegment(
+                            value: _ProductFilter.visible,
+                            label: 'Visible ($visibleCount)',
+                          ),
+                          PillSegment(
+                            value: _ProductFilter.hidden,
+                            label: 'Hidden ($hiddenCount)',
+                          ),
+                        ],
+                        selected: _filter,
+                        onChanged: _updateFilter,
+                        height: 44,
+                        padding: const EdgeInsets.all(4),
+                      ),
+                    ],
+                  ),
+                ),
+                if (groups.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${filtered.length} '
+                            '${filtered.length == 1 ? 'product' : 'products'} '
+                            'in ${groups.length} '
+                            '${groups.length == 1 ? 'category' : 'categories'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: AppColors.textSecondary,
+                                ),
+                          ),
+                        ),
+                        TextButton(
+                          key: const ValueKey('products-toggle-all-categories'),
+                          onPressed: () =>
+                              _setAllCategoriesExpanded(groups, !allExpanded),
+                          style: TextButton.styleFrom(
+                            foregroundColor: AppColors.forest,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            minimumSize: const Size(0, 30),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            visualDensity: VisualDensity.compact,
+                            textStyle: Theme.of(context).textTheme.labelMedium
+                                ?.copyWith(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                          ),
+                          child: Text(
+                            allExpanded ? 'Collapse all' : 'Expand all',
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  onToggle: (value) => _toggleActive(context, product, value),
-                );
-              },
+                Expanded(
+                  child: filtered.isEmpty
+                      ? AppEmptyState(
+                          icon: Icons.search_off_rounded,
+                          title: 'No matching products',
+                          message: hasActiveFilters
+                              ? 'Try a different search or filter.'
+                              : 'Products in this view will appear here.',
+                          actionLabel: hasActiveFilters
+                              ? 'Clear filters'
+                              : null,
+                          onAction: hasActiveFilters ? _clearFilters : null,
+                        )
+                      : ListView(
+                          key: const PageStorageKey<String>(
+                            'admin-products-list',
+                          ),
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 104),
+                          children: [
+                            for (final group in groups)
+                              _ProductCategorySection(
+                                group: group,
+                                expanded: _isCategoryExpanded(group.name),
+                                enabled: !_busy,
+                                onToggleExpanded: () =>
+                                    _toggleCategory(group.name),
+                                onProductTap: (product) => Navigator.of(context)
+                                    .push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => AdminProductFormScreen(
+                                          product: product,
+                                        ),
+                                      ),
+                                    ),
+                                onProductToggle: (product, value) =>
+                                    _toggleActive(context, product, value),
+                              ),
+                          ],
+                        ),
+                ),
+              ],
             );
           },
+        ),
+      ),
+    );
+  }
+}
+
+class _ProductCategoryGroup {
+  const _ProductCategoryGroup({required this.name, required this.products});
+
+  final String name;
+  final List<Product> products;
+}
+
+List<_ProductCategoryGroup> _groupProducts(List<Product> products) {
+  final grouped = <String, List<Product>>{};
+  for (final product in products) {
+    final rawCategory = product.category.trim();
+    final category = rawCategory.isEmpty ? 'Other' : rawCategory;
+    grouped.putIfAbsent(category, () => <Product>[]).add(product);
+  }
+
+  final groups = <_ProductCategoryGroup>[
+    for (final entry in grouped.entries)
+      _ProductCategoryGroup(
+        name: entry.key,
+        products: List<Product>.of(
+          entry.value,
+        )..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase())),
+      ),
+  ];
+
+  groups.sort((a, b) {
+    final aIsOther = a.name.toLowerCase() == 'other';
+    final bIsOther = b.name.toLowerCase() == 'other';
+    if (aIsOther != bIsOther) {
+      return aIsOther ? 1 : -1;
+    }
+    return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+  });
+  return groups;
+}
+
+class _ProductCategorySection extends StatelessWidget {
+  const _ProductCategorySection({
+    required this.group,
+    required this.expanded,
+    required this.enabled,
+    required this.onToggleExpanded,
+    required this.onProductTap,
+    required this.onProductToggle,
+  });
+
+  final _ProductCategoryGroup group;
+  final bool expanded;
+  final bool enabled;
+  final VoidCallback onToggleExpanded;
+  final ValueChanged<Product> onProductTap;
+  final void Function(Product product, bool active) onProductToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final visibleCount = group.products
+        .where((product) => product.active)
+        .length;
+    final hiddenCount = group.products.length - visibleCount;
+    return Padding(
+      key: ValueKey('product-section-${group.name}'),
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _ProductCategoryHeader(
+            key: ValueKey('product-category-${group.name}'),
+            category: group.name,
+            productCount: group.products.length,
+            visibleCount: visibleCount,
+            hiddenCount: hiddenCount,
+            expanded: expanded,
+            onTap: onToggleExpanded,
+          ),
+          if (expanded) ...[
+            const SizedBox(height: 8),
+            for (final product in group.products)
+              _ProductAdminCard(
+                product: product,
+                enabled: enabled,
+                onTap: () => onProductTap(product),
+                onToggle: (value) => onProductToggle(product, value),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ProductCategoryHeader extends StatelessWidget {
+  const _ProductCategoryHeader({
+    super.key,
+    required this.category,
+    required this.productCount,
+    required this.visibleCount,
+    required this.hiddenCount,
+    required this.expanded,
+    required this.onTap,
+  });
+
+  final String category;
+  final int productCount;
+  final int visibleCount;
+  final int hiddenCount;
+  final bool expanded;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final style = categoryStyleFor(category);
+    final countSummary = hiddenCount == 0
+        ? '$visibleCount visible'
+        : visibleCount == 0
+        ? '$hiddenCount hidden'
+        : '$visibleCount visible · $hiddenCount hidden';
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.border),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0F0B1F10),
+            blurRadius: 12,
+            offset: Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: style.background,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    style.initial,
+                    style: textTheme.titleSmall?.copyWith(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: style.foreground,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              category,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.titleSmall?.copyWith(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.charcoal,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.mint,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              '$productCount',
+                              style: textTheme.labelSmall?.copyWith(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.forestDark,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        countSummary,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.bodySmall?.copyWith(
+                          fontSize: 11.5,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                AnimatedRotation(
+                  turns: expanded ? 0.5 : 0,
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  child: const Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 22,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -125,11 +621,13 @@ class AdminProductsScreen extends StatelessWidget {
 class _ProductAdminCard extends StatelessWidget {
   const _ProductAdminCard({
     required this.product,
+    required this.enabled,
     required this.onTap,
     required this.onToggle,
   });
 
   final Product product;
+  final bool enabled;
   final VoidCallback onTap;
   final ValueChanged<bool> onToggle;
 
@@ -198,8 +696,7 @@ class _ProductAdminCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${product.category} • hidden weight '
-                  '${formatQuantity(product.weightKg)} kg',
+                  'Hidden weight ${formatQuantity(product.weightKg)} kg',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: textTheme.bodySmall?.copyWith(
@@ -215,7 +712,7 @@ class _ProductAdminCard extends StatelessWidget {
             value: product.active,
             activeThumbColor: AppColors.leaf,
             activeTrackColor: AppColors.mint,
-            onChanged: onToggle,
+            onChanged: enabled ? onToggle : null,
           ),
         ],
       ),
@@ -290,17 +787,77 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
     super.dispose();
   }
 
+  String? _validateName(String? value) {
+    final required = Validators.requiredText(
+      value,
+      message: 'Name is required.',
+    );
+    if (required != null) {
+      return required;
+    }
+    if (value!.trim().length > 100) {
+      return 'Name cannot exceed 100 characters.';
+    }
+    return null;
+  }
+
+  String? _validateUnit(String? value) {
+    final required = Validators.requiredText(
+      value,
+      message: 'Unit is required.',
+    );
+    if (required != null) {
+      return required;
+    }
+    if (value!.trim().length > 30) {
+      return 'Unit cannot exceed 30 characters.';
+    }
+    return null;
+  }
+
+  String? _validateCategory(String? value) {
+    if ((value?.trim().length ?? 0) > 50) {
+      return 'Category cannot exceed 50 characters.';
+    }
+    return null;
+  }
+
+  String? _validatePrice(String? value) {
+    final base = Validators.positiveDecimal(value, label: 'Price');
+    if (base != null) {
+      return base;
+    }
+    final parsed = double.tryParse(value!.trim());
+    if (parsed == null || parsed > 1000000) {
+      return 'Price cannot exceed Rs. 1,000,000.';
+    }
+    return null;
+  }
+
+  String? _validateWeight(String? value) {
+    final base = Validators.positiveDecimal(value, label: 'Weight');
+    if (base != null) {
+      return base;
+    }
+    final parsed = double.tryParse(value!.trim());
+    if (parsed == null || parsed > 1000) {
+      return 'Weight cannot exceed 1000 kg.';
+    }
+    return null;
+  }
+
   String? _validateImageUrl(String? value) {
     final text = value?.trim() ?? '';
     if (text.isEmpty) {
       return null;
     }
-    if (text.startsWith('http://') ||
-        text.startsWith('https://') ||
-        text.startsWith('assets/')) {
+    if (text.length > 500) {
+      return 'Image URL cannot exceed 500 characters.';
+    }
+    if (text.startsWith('http://') || text.startsWith('https://')) {
       return null;
     }
-    return 'Use an http(s) link or an assets/ path.';
+    return 'Use an http:// or https:// link, or leave it blank.';
   }
 
   Product _buildPreview() {
@@ -322,7 +879,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
   }
 
   Future<void> _save() async {
-    if (_formKey.currentState?.validate() != true) {
+    if (_saving || _formKey.currentState?.validate() != true) {
       return;
     }
     setState(() {
@@ -363,7 +920,17 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
         ),
       );
     } on CatalogFailure catch (failure) {
+      if (!mounted) {
+        return;
+      }
       messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not save the product.')),
+      );
     } finally {
       if (mounted) {
         setState(() {
@@ -379,15 +946,9 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
     final textTheme = Theme.of(context).textTheme;
     final preview = _buildPreview();
     final imageUrl = preview.imageUrl;
-    final isSeeded = seedProductIds.contains(preview.id);
     final previewSource =
-        imageUrl.startsWith('http://') ||
-            imageUrl.startsWith('https://') ||
-            imageUrl.startsWith('assets/')
+        imageUrl.startsWith('http://') || imageUrl.startsWith('https://')
         ? 'Showing the image URL you entered.'
-        : isSeeded
-        ? 'No image URL set — using the bundled photo for this starter '
-              'product.'
         : 'No image URL set — showing the category tile instead.';
 
     return Scaffold(
@@ -527,15 +1088,13 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
                       const SizedBox(height: 14),
                       TextFormField(
                         controller: _nameController,
+                        maxLength: 100,
                         textInputAction: TextInputAction.next,
                         decoration: const InputDecoration(
                           labelText: 'Name',
                           prefixIcon: Icon(Icons.label_outline_rounded),
                         ),
-                        validator: (value) => Validators.requiredText(
-                          value,
-                          message: 'Name is required.',
-                        ),
+                        validator: _validateName,
                       ),
                       const SizedBox(height: 12),
                       TextFormField(
@@ -548,47 +1107,46 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
                           labelText: 'Price (Rs.)',
                           prefixIcon: Icon(Icons.payments_outlined),
                         ),
-                        validator: (value) =>
-                            Validators.positiveDecimal(value, label: 'Price'),
+                        validator: _validatePrice,
                       ),
                       const SizedBox(height: 12),
                       TextFormField(
                         controller: _unitController,
+                        maxLength: 30,
                         textInputAction: TextInputAction.next,
                         decoration: const InputDecoration(
                           labelText: 'Unit',
                           hintText: 'kg, dozen, liter, packet',
                           prefixIcon: Icon(Icons.straighten_rounded),
                         ),
-                        validator: (value) => Validators.requiredText(
-                          value,
-                          message: 'Unit is required.',
-                        ),
+                        validator: _validateUnit,
                       ),
                       const SizedBox(height: 12),
                       TextFormField(
                         controller: _categoryController,
+                        maxLength: 50,
                         textInputAction: TextInputAction.next,
                         decoration: const InputDecoration(
                           labelText: 'Category',
                           hintText: 'Fruits, Dairy, Pantry...',
                           prefixIcon: Icon(Icons.category_outlined),
                         ),
+                        validator: _validateCategory,
                       ),
                       const SizedBox(height: 12),
                       TextFormField(
                         controller: _imageUrlController,
+                        maxLength: 500,
                         keyboardType: TextInputType.url,
                         textInputAction: TextInputAction.next,
                         autocorrect: false,
                         decoration: const InputDecoration(
                           labelText: 'Image URL (optional)',
-                          hintText: 'https://... or assets/products/apple.png',
+                          hintText: 'https://example.com/apple.png',
                           prefixIcon: Icon(Icons.link_rounded),
                           helperText:
-                              'An http(s) link or assets/ path overrides the '
-                              'bundled photo. Clear it to fall back to the '
-                              'bundled photo or category tile.',
+                              'An http(s) link overrides the category tile. '
+                              'Leave it blank to show the category tile.',
                           helperMaxLines: 3,
                         ),
                         validator: _validateImageUrl,
@@ -693,8 +1251,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
                               'weight surcharge.',
                           prefixIcon: Icon(Icons.scale_outlined),
                         ),
-                        validator: (value) =>
-                            Validators.positiveDecimal(value, label: 'Weight'),
+                        validator: _validateWeight,
                       ),
                     ],
                   ),

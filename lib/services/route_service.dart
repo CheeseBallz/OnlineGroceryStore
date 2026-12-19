@@ -68,6 +68,21 @@ class OrsRouteService implements RouteService {
 
   bool get _hasApiKey => _apiKey.trim().isNotEmpty;
 
+  Map<String, String> get _headers => {
+    'Authorization': 'Bearer ${_apiKey.trim()}',
+    'Accept': 'application/json',
+  };
+
+  void _checkDeliveryRadius(double distanceKm) {
+    if (!distanceKm.isFinite ||
+        distanceKm > AppConfig.maxDeliveryRadiusKm) {
+      throw RouteFailure(
+        'This location is outside our '
+        '${AppConfig.maxDeliveryRadiusKm.toStringAsFixed(0)} km delivery area.',
+      );
+    }
+  }
+
   @override
   Future<DeliveryLocation> resolveDestination(LatLng destination) async {
     if (!_hasApiKey) {
@@ -76,12 +91,10 @@ class OrsRouteService implements RouteService {
       );
     }
 
-    final address = await reverseGeocode(destination);
     final uri = Uri.https(
       _apiHost,
       '/openrouteservice/v2/directions/driving-car',
       {
-        'api_key': _apiKey,
         'start': '${storePoint.longitude},${storePoint.latitude}',
         'end': '${destination.longitude},${destination.latitude}',
       },
@@ -89,7 +102,7 @@ class OrsRouteService implements RouteService {
 
     try {
       final response = await _client
-          .get(uri)
+          .get(uri, headers: _headers)
           .timeout(const Duration(seconds: 20));
       if (response.statusCode != 200) {
         throw const RouteFailure(
@@ -123,17 +136,26 @@ class OrsRouteService implements RouteService {
           'Could not read the delivery distance. Please retry.',
         );
       }
-      final distanceMeters = (summary['distance'] as num?)?.toDouble();
-      final durationSeconds = (summary['duration'] as num?)?.toDouble();
+      final rawDistance = summary['distance'];
+      final rawDuration = summary['duration'];
+      final distanceMeters = rawDistance is num && rawDistance.isFinite
+          ? rawDistance.toDouble()
+          : null;
+      final durationSeconds = rawDuration is num && rawDuration.isFinite
+          ? rawDuration.toDouble()
+          : null;
       if (distanceMeters == null || distanceMeters <= 0) {
         throw const RouteFailure(
           'No driving route was found to this location.',
         );
       }
+      final distanceKm = distanceMeters / 1000;
+      _checkDeliveryRadius(distanceKm);
+      final address = await reverseGeocode(destination);
       return DeliveryLocation(
         point: destination,
         address: address,
-        distanceKm: distanceMeters / 1000,
+        distanceKm: distanceKm,
         durationMinutes: durationSeconds == null ? null : durationSeconds / 60,
       );
     } on RouteFailure {
@@ -154,7 +176,6 @@ class OrsRouteService implements RouteService {
     }
 
     final uri = Uri.https(_apiHost, '/pelias/v1/reverse', {
-      'api_key': _apiKey,
       'point.lat': point.latitude.toString(),
       'point.lon': point.longitude.toString(),
       'size': '1',
@@ -162,7 +183,7 @@ class OrsRouteService implements RouteService {
 
     try {
       final response = await _client
-          .get(uri)
+          .get(uri, headers: _headers)
           .timeout(const Duration(seconds: 20));
       if (response.statusCode != 200) {
         throw const RouteFailure(
@@ -216,14 +237,13 @@ class OrsRouteService implements RouteService {
     }
 
     final uri = Uri.https(_apiHost, '/pelias/v1/search', {
-      'api_key': _apiKey,
       'text': text,
       'size': '5',
     });
 
     try {
       final response = await _client
-          .get(uri)
+          .get(uri, headers: _headers)
           .timeout(const Duration(seconds: 20));
       if (response.statusCode != 200) {
         throw const RouteFailure(
@@ -257,8 +277,14 @@ class OrsRouteService implements RouteService {
             coordinates.length < 2) {
           continue;
         }
-        final longitude = (coordinates[0] as num?)?.toDouble();
-        final latitude = (coordinates[1] as num?)?.toDouble();
+        final rawLongitude = coordinates[0];
+        final rawLatitude = coordinates[1];
+        final longitude = rawLongitude is num && rawLongitude.isFinite
+            ? rawLongitude.toDouble()
+            : null;
+        final latitude = rawLatitude is num && rawLatitude.isFinite
+            ? rawLatitude.toDouble()
+            : null;
         if (latitude == null || longitude == null) {
           continue;
         }
@@ -285,7 +311,7 @@ class OrsRouteService implements RouteService {
 /// It uses the public OSRM demo server for driving distance/duration and
 /// Nominatim for reverse geocoding, so release builds work without build-time
 /// secrets. If reverse geocoding fails, a coordinate label is returned so the
-/// customer can still edit the address at checkout.
+/// customer still has a meaningful pinned address at checkout.
 class OsmRouteService implements RouteService {
   OsmRouteService({http.Client? client}) : _client = client ?? http.Client();
 
@@ -307,6 +333,13 @@ class OsmRouteService implements RouteService {
   @override
   Future<DeliveryLocation> resolveDestination(LatLng destination) async {
     final route = await _drivingRoute(destination);
+    if (!route.distanceKm.isFinite ||
+        route.distanceKm > AppConfig.maxDeliveryRadiusKm) {
+      throw RouteFailure(
+        'This location is outside our '
+        '${AppConfig.maxDeliveryRadiusKm.toStringAsFixed(0)} km delivery area.',
+      );
+    }
     var address = '';
     try {
       address = await reverseGeocode(destination);
@@ -363,8 +396,14 @@ class OsmRouteService implements RouteService {
           'Could not read the delivery route. Please retry.',
         );
       }
-      final distanceMeters = (route['distance'] as num?)?.toDouble();
-      final durationSeconds = (route['duration'] as num?)?.toDouble();
+      final rawDistance = route['distance'];
+      final rawDuration = route['duration'];
+      final distanceMeters = rawDistance is num && rawDistance.isFinite
+          ? rawDistance.toDouble()
+          : null;
+      final durationSeconds = rawDuration is num && rawDuration.isFinite
+          ? rawDuration.toDouble()
+          : null;
       if (distanceMeters == null || distanceMeters <= 0) {
         throw const RouteFailure(
           'No driving route was found to this location.',

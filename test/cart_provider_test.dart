@@ -1,13 +1,14 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:onlinegrocerystore/data/catalog.dart';
 import 'package:onlinegrocerystore/providers/cart_provider.dart';
 import 'package:onlinegrocerystore/services/pricing_service.dart';
+
+import 'fixtures/products.dart';
 
 void main() {
   late CartProvider cart;
 
-  final apple = catalog.firstWhere((product) => product.name == 'apple');
-  final milk = catalog.firstWhere((product) => product.name == 'milk');
+  const apple = testApple;
+  const milk = testMilk;
 
   setUp(() {
     cart = CartProvider(PricingService());

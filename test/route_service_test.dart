@@ -8,11 +8,13 @@ import 'package:onlinegrocerystore/services/route_service.dart';
 
 void main() {
   test(
-    'uses the current HeiGIT ORS/Pelias endpoints and parses results',
+    'uses the current HeiGIT ORS/Pelias endpoints with Bearer auth',
     () async {
       final requests = <Uri>[];
+      final authorizations = <String?>[];
       final client = MockClient((request) async {
         requests.add(request.url);
+        authorizations.add(_headerValue(request, 'authorization'));
         if (request.url.path == '/pelias/v1/reverse') {
           return http.Response(
             jsonEncode({
@@ -51,20 +53,63 @@ void main() {
       expect(result.distanceKm, 4.5);
       expect(result.durationMinutes, 15);
       expect(requests, hasLength(2));
+      expect(authorizations, everyElement('Bearer test-key'));
 
-      final reverse = requests[0];
-      expect(reverse.host, 'api.heigit.org');
-      expect(reverse.path, '/pelias/v1/reverse');
-      expect(reverse.queryParameters['api_key'], 'test-key');
-      expect(reverse.queryParameters['point.lat'], '33.72');
-      expect(reverse.queryParameters['point.lon'], '73.06');
-
-      final directions = requests[1];
+      final directions = requests[0];
       expect(directions.host, 'api.heigit.org');
       expect(directions.path, '/openrouteservice/v2/directions/driving-car');
-      expect(directions.queryParameters['api_key'], 'test-key');
+      expect(directions.queryParameters.containsKey('api_key'), isFalse);
       expect(directions.queryParameters['start'], '73.024694,33.713806');
       expect(directions.queryParameters['end'], '73.06,33.72');
+
+      final reverse = requests[1];
+      expect(reverse.host, 'api.heigit.org');
+      expect(reverse.path, '/pelias/v1/reverse');
+      expect(reverse.queryParameters.containsKey('api_key'), isFalse);
+      expect(reverse.queryParameters['point.lat'], '33.72');
+      expect(reverse.queryParameters['point.lon'], '73.06');
+    },
+  );
+
+  test(
+    'ORS rejects routes beyond the 20 km delivery radius before reverse geocoding',
+    () async {
+      final requests = <Uri>[];
+      final client = MockClient((request) async {
+        requests.add(request.url);
+        if (request.url.path == '/openrouteservice/v2/directions/driving-car') {
+          return http.Response(
+            jsonEncode({
+              'features': [
+                {
+                  'properties': {
+                    'summary': {'distance': 20500, 'duration': 1200},
+                  },
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final service = OrsRouteService(client: client, apiKey: 'test-key');
+      await expectLater(
+        service.resolveDestination(const LatLng(33.9, 73.2)),
+        throwsA(
+          isA<RouteFailure>().having(
+            (failure) => failure.message,
+            'message',
+            contains('20 km delivery area'),
+          ),
+        ),
+      );
+      expect(requests, hasLength(1));
+      expect(
+        requests.single.path,
+        '/openrouteservice/v2/directions/driving-car',
+      );
     },
   );
 
@@ -102,6 +147,43 @@ void main() {
       ),
     );
   });
+
+  test(
+    'keyless fallback rejects routes beyond the 20 km delivery radius',
+    () async {
+      final requests = <Uri>[];
+      final client = MockClient((request) async {
+        requests.add(request.url);
+        if (request.url.host == 'router.project-osrm.org') {
+          return http.Response(
+            jsonEncode({
+              'code': 'Ok',
+              'routes': [
+                {'distance': 20500, 'duration': 1200},
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'display_name': 'Too far'}), 200);
+      });
+
+      await expectLater(
+        OsmRouteService(
+          client: client,
+        ).resolveDestination(const LatLng(33.9, 73.2)),
+        throwsA(
+          isA<RouteFailure>().having(
+            (failure) => failure.message,
+            'message',
+            contains('20 km delivery area'),
+          ),
+        ),
+      );
+      expect(requests, hasLength(1));
+      expect(requests.single.host, 'router.project-osrm.org');
+    },
+  );
 
   test('keyless fallback uses OSRM and Nominatim and parses results', () async {
     final requests = <Uri>[];
@@ -202,8 +284,10 @@ void main() {
   group('place search', () {
     test('ORS Pelias search parses labels and coordinates', () async {
       final requests = <Uri>[];
+      final authorizations = <String?>[];
       final client = MockClient((request) async {
         requests.add(request.url);
+        authorizations.add(_headerValue(request, 'authorization'));
         return http.Response(
           jsonEncode({
             'features': [
@@ -237,9 +321,10 @@ void main() {
       expect(requests, hasLength(1));
       expect(requests.single.host, 'api.heigit.org');
       expect(requests.single.path, '/pelias/v1/search');
-      expect(requests.single.queryParameters['api_key'], 'test-key');
+      expect(requests.single.queryParameters.containsKey('api_key'), isFalse);
       expect(requests.single.queryParameters['text'], 'Packages Mall');
       expect(requests.single.queryParameters['size'], '5');
+      expect(authorizations.single, 'Bearer test-key');
     });
 
     test('ORS search without an API key throws before requesting', () async {
@@ -327,4 +412,13 @@ void main() {
       );
     });
   });
+}
+
+String? _headerValue(http.BaseRequest request, String name) {
+  for (final entry in request.headers.entries) {
+    if (entry.key.toLowerCase() == name.toLowerCase()) {
+      return entry.value;
+    }
+  }
+  return null;
 }

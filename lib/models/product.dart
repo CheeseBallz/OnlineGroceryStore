@@ -29,8 +29,8 @@ class Product {
 
   final bool active;
 
-  /// Optional photo URL (http/https), bundled `assets/...` path, or empty to
-  /// fall back to the bundled seed photo / category icon tile.
+  /// Optional photo URL (http/https), or empty to fall back to the neutral
+  /// basket placeholder.
   final String imageUrl;
 
   /// Optional customer-facing description shown on the product page.
@@ -74,16 +74,23 @@ class Product {
   }
 
   factory Product.fromMap(String id, Map<String, dynamic> map) {
+    final price = map['price'];
+    final weight = map['weightKg'];
+    final active = map['active'];
     return Product(
       id: id,
-      name: map['name'] as String? ?? '',
-      price: (map['price'] as num?)?.toDouble() ?? 0,
-      unit: map['unit'] as String? ?? '',
-      category: map['category'] as String? ?? 'Other',
-      weightKg: (map['weightKg'] as num?)?.toDouble() ?? 1,
-      active: map['active'] as bool? ?? true,
-      imageUrl: map['imageUrl'] as String? ?? '',
-      description: map['description'] as String? ?? '',
+      name: _string(map['name']),
+      price: price is num && price.isFinite ? price.toDouble() : 0,
+      unit: _string(map['unit']),
+      category: _string(map['category']).isEmpty
+          ? 'Other'
+          : _string(map['category']),
+      weightKg: weight is num && weight.isFinite ? weight.toDouble() : 1,
+      active: active is bool ? active : true,
+      imageUrl: _string(map['imageUrl']),
+      description: _string(map['description']),
     );
   }
+
+  static String _string(dynamic value) => value is String ? value : '';
 }

@@ -71,6 +71,8 @@ class _CustomerShellState extends State<CustomerShell>
   String? _profileError;
   int _profileRequestId = 0;
   int _lastTabRequest = 0;
+  NotificationService? _notifications;
+  StreamSubscription<String>? _orderOpenSubscription;
 
   @override
   void initState() {
@@ -92,6 +94,48 @@ class _CustomerShellState extends State<CustomerShell>
         _loadProfile();
         _syncNotifications();
       }
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final service = _notificationService();
+    if (identical(service, _notifications)) {
+      return;
+    }
+    _orderOpenSubscription?.cancel();
+    _notifications = service;
+    if (service == null) {
+      return;
+    }
+    _orderOpenSubscription = service.orderOpenRequests.listen(
+      _handleOrderOpenRequest,
+    );
+    // A tap that launched the app may have arrived before this listener was
+    // attached; consume it once and jump to the Orders tab.
+    final pending = service.takePendingOrderOpen();
+    if (pending != null) {
+      _handleOrderOpenRequest(pending);
+    }
+  }
+
+  void _handleOrderOpenRequest(String orderId) {
+    final id = orderId.trim();
+    if (id.isEmpty || !mounted) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      _selectTab(CustomerShell.ordersTab);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('Showing your order $id in My orders.')),
+        );
     });
   }
 
@@ -130,6 +174,7 @@ class _CustomerShellState extends State<CustomerShell>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _orderOpenSubscription?.cancel();
     CustomerShell._tabRequestCounter.removeListener(_handleTabRequest);
     _pageController.dispose();
     _shopSearchController.dispose();
@@ -614,6 +659,7 @@ class _CustomerBottomNavState extends State<_CustomerBottomNav>
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
             child: Container(
+              key: const ValueKey('customer-nav-pill'),
               height: kFloatingNavHeight,
               decoration: BoxDecoration(
                 gradient: LinearGradient(

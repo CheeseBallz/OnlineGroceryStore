@@ -1,17 +1,19 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:onlinegrocerystore/data/catalog.dart';
+import 'package:onlinegrocerystore/config/app_config.dart';
 import 'package:onlinegrocerystore/models/order.dart';
 import 'package:onlinegrocerystore/providers/cart_provider.dart';
 import 'package:onlinegrocerystore/providers/checkout_provider.dart';
 import 'package:onlinegrocerystore/services/order_service.dart';
 import 'package:onlinegrocerystore/services/pricing_service.dart';
 
+import 'fixtures/products.dart';
+
 void main() {
   late FakeOrderService orderService;
   late CheckoutProvider checkout;
   late CartProvider cart;
 
-  final apple = catalog.firstWhere((product) => product.name == 'apple');
+  const apple = testApple;
 
   setUp(() {
     orderService = FakeOrderService();
@@ -58,6 +60,8 @@ void main() {
       expect(saved.uid, 'user-1');
       expect(saved.status, OrderStatuses.pending);
       expect(saved.paymentMethod, 'card');
+      expect(saved.paymentStatus, PaymentStatuses.simulatedPaid);
+      expect(saved.effectivePaymentStatus, PaymentStatuses.simulatedPaid);
       expect(saved.subtotal, 300.0);
       expect(saved.deliveryFee, 200.0);
       expect(saved.total, 500.0);
@@ -70,7 +74,7 @@ void main() {
       expect(saved.deliveryLng, 73.02);
       expect(saved.totalWeightKg, 1.5);
       expect(saved.lineCount, 1);
-      expect(saved.trackingId, matches(RegExp(r'^TRK\d{4}$')));
+      expect(saved.trackingId, matches(RegExp(r'^TRK\d{12}$')));
       expect(saved.items, hasLength(1));
       expect(saved.items.single.name, 'apple');
       expect(saved.items.single.lineTotal, 300.0);
@@ -96,8 +100,50 @@ void main() {
 
     expect(order, isNotNull);
     expect(orderService.lastOrder!.billingAddress, 'House 1, Street 2');
+    expect(orderService.lastOrder!.paymentStatus, PaymentStatuses.pending);
     expect(orderService.lastOrder!.deliveryFee, 100.0);
     expect(orderService.lastOrder!.total, 300.0);
+  });
+
+  test(
+    'location outside the delivery radius is rejected before writing an order',
+    () async {
+      cart.addItem(apple, 1);
+      fillValidCheckout();
+      checkout.setDistance(AppConfig.maxDeliveryRadiusKm + 0.1);
+
+      final order = await checkout.placeOrder(cart.items);
+
+      expect(order, isNull);
+      expect(checkout.errorMessage, contains('20 km delivery area'));
+      expect(orderService.calls, 0);
+      expect(orderService.lastOrder, isNull);
+      expect(checkout.isPlacingOrder, isFalse);
+    },
+  );
+
+  test('failed placement reuses the same tracking ID on retry', () async {
+    orderService.failuresRemaining = 1;
+    cart.addItem(apple, 1);
+    fillValidCheckout();
+
+    final first = await checkout.placeOrder(cart.items);
+    expect(first, isNull);
+    expect(checkout.errorMessage, isNotNull);
+    expect(orderService.calls, 1);
+    expect(orderService.lastOrder, isNull);
+
+    final second = await checkout.placeOrder(cart.items);
+    expect(second, isNotNull);
+    expect(checkout.errorMessage, isNull);
+    expect(orderService.calls, 2);
+    expect(orderService.attemptedOrders, hasLength(2));
+
+    final firstTrackingId = orderService.attemptedOrders[0].trackingId;
+    expect(firstTrackingId, matches(RegExp(r'^TRK\d{12}$')));
+    expect(orderService.attemptedOrders[1].trackingId, firstTrackingId);
+    expect(second!.trackingId, firstTrackingId);
+    expect(orderService.lastOrder!.trackingId, firstTrackingId);
   });
 
   test(
@@ -166,6 +212,8 @@ class FakeOrderService extends OrderService {
   Order? lastOrder;
   int calls = 0;
   bool shouldFail = false;
+  int failuresRemaining = 0;
+  final List<Order> attemptedOrders = [];
 
   @override
   Future<void> placeOrder({
@@ -173,7 +221,11 @@ class FakeOrderService extends OrderService {
     Duration timeout = const Duration(seconds: 15),
   }) async {
     calls++;
-    if (shouldFail) {
+    attemptedOrders.add(order);
+    if (shouldFail || failuresRemaining > 0) {
+      if (failuresRemaining > 0) {
+        failuresRemaining--;
+      }
       throw const OrderFailure('Could not place your order. Try again.');
     }
     lastOrder = order;

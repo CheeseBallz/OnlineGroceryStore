@@ -3,15 +3,55 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
+import '../../app_routes.dart';
+import '../../models/complaint.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/complaint_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/layout_metrics.dart';
-import '../../utils/validators.dart';
+import '../../utils/formatters.dart';
 import '../../widgets/app_card.dart';
-import '../../widgets/gradient_button.dart';
 
-/// Support tab with complaint form and FAQ.
+class _FaqEntry {
+  const _FaqEntry(this.question, this.answer);
+
+  final String question;
+  final String answer;
+}
+
+const List<_FaqEntry> _customerFaqs = [
+  _FaqEntry(
+    'How do I place an order?',
+    'Add items to your cart, open Checkout, choose your delivery pin on the '
+        'map, review your bill with Cash on Delivery, and place the order.',
+  ),
+  _FaqEntry(
+    'What payment methods are supported?',
+    'Cash on Delivery (COD) is supported. Card payments are not available yet.',
+  ),
+  _FaqEntry(
+    'How is delivery charged?',
+    'The final delivery fee is shown on your bill before you place the order. '
+        'It is calculated from the road distance between the store and your '
+        'delivery pin, plus the total order weight and the number of distinct '
+        'items in your cart. Deliveries are limited to 20 km by road.',
+  ),
+  _FaqEntry(
+    'How do I set or reuse my delivery address?',
+    'Choose your delivery pin on the map at Checkout and edit the address if '
+        'needed. Your address is saved when you continue to the bill. Later, '
+        'Checkout shows it under Previously saved address with a Use button to '
+        'reuse it. If it cannot be located, pick the pin on the map instead.',
+  ),
+  _FaqEntry(
+    'How do I track my order?',
+    'The Home screen shows your active order, and the Orders tab shows live '
+        'status and order history. Orders move from Pending to Assigned once '
+        'a rider accepts, then to Delivered.',
+  ),
+];
+
+/// Support tab with complaint entry, history and FAQ.
 class SupportTab extends StatefulWidget {
   const SupportTab({super.key});
 
@@ -20,73 +60,24 @@ class SupportTab extends StatefulWidget {
 }
 
 class _SupportTabState extends State<SupportTab> {
-  final _complaintFormKey = GlobalKey<FormState>();
-  final _complaintController = TextEditingController();
-  bool _isSubmitting = false;
+  String? _complaintsUid;
+  Stream<List<Complaint>>? _complaintsStream;
 
-  @override
-  void dispose() {
-    _complaintController.dispose();
-    super.dispose();
+  Stream<List<Complaint>>? _streamForUid(String? uid) {
+    if (uid == null) {
+      return null;
+    }
+    if (_complaintsUid != uid || _complaintsStream == null) {
+      _complaintsUid = uid;
+      _complaintsStream = context
+          .read<ComplaintService>()
+          .watchCustomerComplaints(uid);
+    }
+    return _complaintsStream;
   }
 
-  Future<void> _submitComplaint() async {
-    if (_complaintFormKey.currentState?.validate() != true) {
-      return;
-    }
-
-    final uid = context.read<AuthProvider>().user?.uid;
-    if (uid == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('You must be signed in to submit a complaint.'),
-        ),
-      );
-      return;
-    }
-
-    FocusManager.instance.primaryFocus?.unfocus();
-    setState(() {
-      _isSubmitting = true;
-    });
-
-    try {
-      await context.read<ComplaintService>().submitComplaint(
-        uid: uid,
-        text: _complaintController.text.trim(),
-      );
-
-      if (!mounted) {
-        return;
-      }
-      _complaintController.clear();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Complaint submitted. Thank you for your feedback.'),
-        ),
-      );
-    } on ComplaintFailure catch (failure) {
-      if (!mounted) {
-        return;
-      }
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(failure.message)));
-    } catch (_) {
-      if (!mounted) {
-        return;
-      }
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Could not submit your complaint. Please try again.'),
-        ),
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isSubmitting = false;
-        });
-      }
-    }
+  void _openComplaintScreen() {
+    Navigator.of(context).pushNamed(AppRoutes.submitComplaint);
   }
 
   void _showFaq() {
@@ -95,44 +86,22 @@ class _SupportTabState extends State<SupportTab> {
       builder: (dialogContext) {
         return AlertDialog(
           title: const Text('Frequently asked questions'),
-          content: const SingleChildScrollView(
+          content: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  'How do I place an order?',
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
-                SizedBox(height: 4),
-                Text(
-                  'Add items to your cart, open Checkout, choose your delivery '
-                  'pin on the map, review the bill, choose a payment method '
-                  'and place the order.',
-                ),
-                SizedBox(height: 12),
-                Text(
-                  'What payment methods are supported?',
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
-                SizedBox(height: 4),
-                Text(
-                  'Cash on Delivery or Card. Card payment is simulated; the '
-                  'card number, PIN and CVV are never stored or sent.',
-                ),
-                SizedBox(height: 12),
-                Text(
-                  'How is delivery charged?',
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
-                SizedBox(height: 4),
-                Text(
-                  'The final delivery fee is shown on your bill before you '
-                  'pay. It is calculated from the road distance between the '
-                  'store and your delivery pin.',
-                ),
-                Divider(height: 24),
-                Text(
+                for (var i = 0; i < _customerFaqs.length; i++) ...[
+                  Text(
+                    _customerFaqs[i].question,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(_customerFaqs[i].answer),
+                  if (i < _customerFaqs.length - 1) const SizedBox(height: 12),
+                ],
+                const Divider(height: 24),
+                const Text(
                   'Need help with an order? Submit a complaint and an admin '
                   'will review it.',
                 ),
@@ -144,6 +113,14 @@ class _SupportTabState extends State<SupportTab> {
               onPressed: () => Navigator.of(dialogContext).pop(),
               child: const Text('Close'),
             ),
+            FilledButton(
+              key: const ValueKey('faq-submit-complaint'),
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                _openComplaintScreen();
+              },
+              child: const Text('Submit a complaint'),
+            ),
           ],
         );
       },
@@ -152,6 +129,8 @@ class _SupportTabState extends State<SupportTab> {
 
   @override
   Widget build(BuildContext context) {
+    final uid = context.watch<AuthProvider>().user?.uid;
+    final complaintsStream = _streamForUid(uid);
     return ColoredBox(
       color: AppColors.background,
       child: Column(
@@ -167,65 +146,126 @@ class _SupportTabState extends State<SupportTab> {
               ),
               children: [
                 AppCard(
-                  padding: const EdgeInsets.all(18),
-                  child: Form(
-                    key: _complaintFormKey,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                  key: const ValueKey('support-complaint-entry'),
+                  padding: EdgeInsets.zero,
+                  onTap: _openComplaintScreen,
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Row(
                       children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 36,
-                              height: 36,
-                              decoration: const BoxDecoration(
-                                color: AppColors.mint,
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.chat_bubble_outline_rounded,
-                                color: AppColors.forest,
-                                size: 18,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                'Submit a complaint or query',
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: AppColors.mint,
+                            borderRadius: BorderRadius.circular(15),
+                          ),
+                          child: const Icon(
+                            Icons.chat_bubble_outline_rounded,
+                            color: AppColors.forest,
+                            size: 22,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Submit a complaint',
                                 style: GoogleFonts.poppins(
-                                  fontSize: 15.5,
+                                  fontSize: 14.5,
                                   fontWeight: FontWeight.w600,
                                   color: AppColors.charcoal,
                                 ),
                               ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        TextFormField(
-                          controller: _complaintController,
-                          maxLines: 3,
-                          maxLength: 100,
-                          decoration: const InputDecoration(
-                            hintText:
-                                'Describe your issue (max 100 characters)',
+                              const SizedBox(height: 2),
+                              Text(
+                                'Tell us about an order issue or query',
+                                style: GoogleFonts.inter(
+                                  fontSize: 12,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ],
                           ),
-                          validator: Validators.complaint,
                         ),
-                        const SizedBox(height: 6),
-                        GradientButton(
-                          label: 'Submit complaint',
-                          icon: Icons.send_rounded,
-                          height: 52,
-                          isLoading: _isSubmitting,
-                          onPressed: _isSubmitting ? null : _submitComplaint,
+                        const Icon(
+                          Icons.chevron_right_rounded,
+                          color: AppColors.textSecondary,
                         ),
                       ],
                     ),
                   ),
                 ),
+                const SizedBox(height: 20),
+                Text(
+                  'Your complaints',
+                  style: GoogleFonts.poppins(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.charcoal,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (complaintsStream == null)
+                  Text(
+                    'Sign in to see your complaint history.',
+                    style: GoogleFonts.inter(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  )
+                else
+                  StreamBuilder<List<Complaint>>(
+                    stream: complaintsStream,
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState == ConnectionState.waiting &&
+                          !snapshot.hasData) {
+                        return const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 12),
+                          child: Center(
+                            child: SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ),
+                        );
+                      }
+                      if (snapshot.hasError) {
+                        return Text(
+                          'Could not load your complaint history.',
+                          style: GoogleFonts.inter(
+                            fontSize: 12.5,
+                            color: AppColors.textSecondary,
+                          ),
+                        );
+                      }
+                      final complaints = snapshot.data ?? const <Complaint>[];
+                      if (complaints.isEmpty) {
+                        return Text(
+                          'No complaints submitted yet.',
+                          style: GoogleFonts.inter(
+                            fontSize: 12.5,
+                            color: AppColors.textSecondary,
+                          ),
+                        );
+                      }
+                      return Column(
+                        children: [
+                          for (var i = 0; i < complaints.length; i++)
+                            _ComplaintHistoryCard(
+                              complaint: complaints[i],
+                              fallbackNumber: complaints.length - i,
+                            ),
+                        ],
+                      );
+                    },
+                  ),
                 const SizedBox(height: 14),
                 AppCard(
+                  key: const ValueKey('support-faq-card'),
                   padding: EdgeInsets.zero,
                   onTap: _showFaq,
                   child: Padding(
@@ -260,7 +300,7 @@ class _SupportTabState extends State<SupportTab> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                'Three common questions and the fee note',
+                                'Answers to five common questions',
                                 style: GoogleFonts.inter(
                                   fontSize: 12,
                                   color: AppColors.textSecondary,
@@ -280,6 +320,80 @@ class _SupportTabState extends State<SupportTab> {
               ],
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ComplaintHistoryCard extends StatelessWidget {
+  const _ComplaintHistoryCard({
+    required this.complaint,
+    required this.fallbackNumber,
+  });
+
+  final Complaint complaint;
+  final int fallbackNumber;
+
+  @override
+  Widget build(BuildContext context) {
+    final resolved = complaint.resolved;
+    return AppCard(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  complaint.displayCode(fallbackNumber),
+                  style: GoogleFonts.poppins(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.forestDark,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: resolved
+                      ? AppColors.successSoft
+                      : AppColors.warningSoft,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  resolved ? 'Resolved' : 'Open',
+                  style: GoogleFonts.inter(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: resolved ? AppColors.success : AppColors.warningText,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            complaint.text,
+            style: GoogleFonts.inter(
+              fontSize: 12.5,
+              height: 1.4,
+              color: AppColors.charcoal,
+            ),
+          ),
+          if (complaint.createdAt != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              formatDateTime(complaint.createdAt!),
+              style: GoogleFonts.inter(
+                fontSize: 11.5,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ],
         ],
       ),
     );

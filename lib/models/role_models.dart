@@ -18,6 +18,7 @@ class RiderApplication {
     required this.vehicleNumber,
     this.status = RiderApplicationStatus.pending,
     this.active = true,
+    this.isOnline = false,
     this.createdAt,
     this.reviewedAt,
   });
@@ -31,20 +32,26 @@ class RiderApplication {
   final String vehicleNumber;
   final RiderApplicationStatus status;
   final bool active;
+
+  /// Self-managed availability for receiving new delivery work. This is
+  /// separate from [active], which is controlled by an admin.
+  final bool isOnline;
+
   final DateTime? createdAt;
   final DateTime? reviewedAt;
 
   factory RiderApplication.fromMap(String uid, Map<String, dynamic> map) {
     return RiderApplication(
       uid: uid,
-      name: map['name'] as String? ?? '',
-      email: map['email'] as String? ?? '',
-      phone: map['phone'] as String? ?? '',
-      cnic: map['cnic'] as String? ?? '',
-      licenseNumber: map['licenseNumber'] as String? ?? '',
-      vehicleNumber: map['vehicleNumber'] as String? ?? '',
-      status: _status(map['status'] as String?),
-      active: map['active'] as bool? ?? true,
+      name: _string(map['name']),
+      email: _string(map['email']),
+      phone: _string(map['phone']),
+      cnic: _string(map['cnic']),
+      licenseNumber: _string(map['licenseNumber']),
+      vehicleNumber: _string(map['vehicleNumber']),
+      status: _status(map['status']),
+      active: map['active'] is bool ? map['active'] as bool : true,
+      isOnline: map['isOnline'] is bool ? map['isOnline'] as bool : false,
       createdAt: _date(map['createdAt']),
       reviewedAt: _date(map['reviewedAt']),
     );
@@ -60,10 +67,15 @@ class RiderApplication {
       'vehicleNumber': vehicleNumber,
       'status': status.name,
       'active': active,
+      'isOnline': isOnline,
     };
   }
 
-  static RiderApplicationStatus _status(String? value) {
+  static String _string(dynamic value) {
+    return value is String ? value : '';
+  }
+
+  static RiderApplicationStatus _status(dynamic value) {
     switch (value) {
       case 'pending':
         return RiderApplicationStatus.pending;
@@ -77,7 +89,13 @@ class RiderApplication {
   }
 
   static DateTime? _date(dynamic value) {
-    return value is Timestamp ? value.toDate() : null;
+    if (value is Timestamp) {
+      return value.toDate();
+    }
+    if (value is DateTime) {
+      return value;
+    }
+    return null;
   }
 }
 

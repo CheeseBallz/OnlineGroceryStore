@@ -5,6 +5,7 @@ import 'models/product.dart';
 import 'screens/change_password.dart';
 import 'screens/checkout.dart';
 import 'screens/customer/customer_shell.dart';
+import 'screens/customer/submit_complaint_screen.dart';
 import 'screens/order_success.dart';
 import 'screens/product_detail.dart';
 import 'screens/recover_password.dart';
@@ -27,6 +28,7 @@ class AppRoutes {
   static const String checkout = '/checkout';
   static const String orderSuccess = '/order-success';
   static const String support = '/support';
+  static const String submitComplaint = '/support/complaint';
   static const String myOrders = '/my-orders';
   static const String productDetail = '/product';
 
@@ -79,6 +81,11 @@ class AppRoutes {
       case support:
         return MaterialPageRoute<dynamic>(
           builder: (_) => const CustomerShell(initialIndex: 3),
+          settings: settings,
+        );
+      case submitComplaint:
+        return MaterialPageRoute<dynamic>(
+          builder: (_) => const SubmitComplaintScreen(),
           settings: settings,
         );
       case productDetail:

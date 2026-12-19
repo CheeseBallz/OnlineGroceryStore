@@ -526,13 +526,16 @@ class _NotificationCard extends StatelessWidget {
     if (!context.mounted) {
       return;
     }
+    final registered = service.hasRegisteredToken;
     final messenger = ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
       SnackBar(
         content: Text(
           state == NotificationPermissionState.granted
-              ? 'Notifications are on. We will alert you when a rider accepts your order.'
+              ? (registered
+                    ? 'Notifications are on. We will alert you when a rider accepts your order.'
+                    : 'Notifications are allowed, but this device could not be registered. Tap Retry.')
               : state == NotificationPermissionState.deniedPermanently
               ? 'Notifications are off. Enable them in your device settings.'
               : 'Notifications are still off.',
@@ -549,9 +552,12 @@ class _NotificationCard extends StatelessWidget {
         final state = service.permission;
         final granted = state == NotificationPermissionState.granted;
         final blocked = state == NotificationPermissionState.deniedPermanently;
+        final registered = service.hasRegisteredToken;
         final subtitle = switch (state) {
           NotificationPermissionState.granted =>
-            "On — we'll alert you when a rider accepts your order.",
+            registered
+                ? "On — we'll alert you when a rider accepts your order."
+                : 'Allowed, but this device is not registered yet. Tap Retry.',
           NotificationPermissionState.denied =>
             'Off — tap Turn on to allow order alert notifications.',
           NotificationPermissionState.deniedPermanently =>
@@ -616,7 +622,7 @@ class _NotificationCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  if (granted)
+                  if (granted && registered)
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
@@ -634,6 +640,13 @@ class _NotificationCard extends StatelessWidget {
                           color: AppColors.success,
                         ),
                       ),
+                    )
+                  else if (granted)
+                    TextButton(
+                      onPressed: uid == null
+                          ? null
+                          : () => _requestPermission(context),
+                      child: const Text('Retry'),
                     )
                   else if (blocked)
                     TextButton(

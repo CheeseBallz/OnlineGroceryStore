@@ -106,10 +106,17 @@ class OrderSuccessScreen extends StatelessWidget {
                     child: Column(
                       children: [
                         _SummaryRow(
-                          label: 'Payment',
+                          label: 'Payment method',
                           value: placedOrder.paymentMethod == 'cod'
                               ? 'Cash on Delivery'
                               : 'Card (simulated)',
+                        ),
+                        const SizedBox(height: 7),
+                        _SummaryRow(
+                          label: 'Payment status',
+                          value: PaymentStatuses.label(
+                            placedOrder.effectivePaymentStatus,
+                          ),
                         ),
                         const SizedBox(height: 7),
                         _SummaryRow(

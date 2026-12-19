@@ -36,7 +36,9 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     AppConfig.storeLat,
     AppConfig.storeLng,
   );
-  static const Duration _searchDebounceDelay = Duration(milliseconds: 500);
+  // Keep searches at most one per second to respect Nominatim's public usage
+  // policy; ORS requests tolerate the same debounce.
+  static const Duration _searchDebounceDelay = Duration(seconds: 1);
 
   final MapController _mapController = MapController();
   final TextEditingController _searchController = TextEditingController();
@@ -171,27 +173,28 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
 
   void _onSearchChanged(String value) {
     _searchDebounce?.cancel();
+    // Invalidate any in-flight request immediately so late results can never
+    // overwrite the current input state.
+    _searchRequest++;
     final query = value.trim();
-    if (query.length < 3) {
-      _searchRequest++;
-      setState(() {
-        _searching = false;
-        _suggestions = const <PlaceSuggestion>[];
-        _searchMessage = null;
-      });
-      return;
-    }
     setState(() {
+      _searching = false;
+      _suggestions = const <PlaceSuggestion>[];
       _searchMessage = null;
     });
+    if (query.length < 3) {
+      return;
+    }
     _searchDebounce = Timer(_searchDebounceDelay, () => _searchPlaces(query));
   }
 
   void _submitSearch(String value) {
     _searchDebounce?.cancel();
+    _searchRequest++;
     final query = value.trim();
     if (query.length < 3) {
       setState(() {
+        _searching = false;
         _suggestions = const <PlaceSuggestion>[];
         _searchMessage = 'Type at least 3 characters to search.';
       });

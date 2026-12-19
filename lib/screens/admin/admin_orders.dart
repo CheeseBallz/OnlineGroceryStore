@@ -14,19 +14,97 @@ import '../../widgets/order_details.dart';
 import '../../widgets/skeletons.dart';
 import '../../widgets/state_views.dart';
 
-class AdminOrdersScreen extends StatelessWidget {
-  const AdminOrdersScreen({super.key});
+enum AdminOrderFilter {
+  all('All'),
+  unassigned('Unassigned'),
+  pending('Pending'),
+  assigned('Assigned'),
+  delivered('Delivered'),
+  cancelled('Cancelled');
+
+  const AdminOrderFilter(this.label);
+
+  final String label;
+
+  bool matches(Order order) {
+    switch (this) {
+      case AdminOrderFilter.all:
+        return true;
+      case AdminOrderFilter.unassigned:
+        return order.canBeClaimed;
+      case AdminOrderFilter.pending:
+        return order.status == OrderStatuses.pending;
+      case AdminOrderFilter.assigned:
+        return order.status == OrderStatuses.assigned;
+      case AdminOrderFilter.delivered:
+        return order.status == OrderStatuses.delivered;
+      case AdminOrderFilter.cancelled:
+        return order.status == OrderStatuses.cancelled;
+    }
+  }
+}
+
+class AdminOrdersScreen extends StatefulWidget {
+  const AdminOrdersScreen({
+    super.key,
+    this.initialFilter = AdminOrderFilter.all,
+  });
+
+  final AdminOrderFilter initialFilter;
+
+  @override
+  State<AdminOrdersScreen> createState() => _AdminOrdersScreenState();
+}
+
+class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
+  late final Stream<List<Order>> _ordersStream;
+  late final TextEditingController _searchController;
+  late AdminOrderFilter _filter;
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _ordersStream = context.read<OrderService>().watchAllOrders();
+    _searchController = TextEditingController();
+    _filter = widget.initialFilter;
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  bool _matchesQuery(Order order) {
+    final query = _query.trim().toLowerCase();
+    if (query.isEmpty) {
+      return true;
+    }
+    return order.trackingId.toLowerCase().contains(query) ||
+        order.customerName.toLowerCase().contains(query) ||
+        (order.riderName ?? '').toLowerCase().contains(query) ||
+        order.customerPhone.toLowerCase().contains(query) ||
+        order.uid.toLowerCase().contains(query);
+  }
+
+  void _clearFilters() {
+    _searchController.clear();
+    setState(() {
+      _query = '';
+      _filter = AdminOrderFilter.all;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    final orderService = context.read<OrderService>();
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: const GradientAppBar(title: 'All orders'),
       body: SafeArea(
         top: false,
         child: StreamBuilder<List<Order>>(
-          stream: orderService.watchAllOrders(),
+          stream: _ordersStream,
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
               return const ListSkeleton(itemCount: 4, itemHeight: 132);
@@ -44,16 +122,108 @@ class AdminOrdersScreen extends StatelessWidget {
                 message: 'New customer orders will appear here.',
               );
             }
-            return ListView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
-              itemCount: orders.length,
-              itemBuilder: (context, index) {
-                final order = orders[index];
-                return _AdminOrderCard(
-                  order: order,
-                  onTap: () => _showOrder(context, order),
-                );
-              },
+
+            final searchedOrders = orders
+                .where(_matchesQuery)
+                .toList(growable: false);
+            final visibleOrders = searchedOrders
+                .where((order) => _filter.matches(order))
+                .toList(growable: false);
+            final hasActiveFilters =
+                _query.trim().isNotEmpty || _filter != AdminOrderFilter.all;
+
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                  child: Column(
+                    children: [
+                      TextField(
+                        controller: _searchController,
+                        onChanged: (value) {
+                          setState(() {
+                            _query = value;
+                          });
+                        },
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          hintText: 'Search tracking ID, customer or rider',
+                          prefixIcon: const Icon(
+                            Icons.search_rounded,
+                            size: 20,
+                          ),
+                          suffixIcon: _query.trim().isEmpty
+                              ? null
+                              : IconButton(
+                                  tooltip: 'Clear search',
+                                  onPressed: () {
+                                    _searchController.clear();
+                                    setState(() {
+                                      _query = '';
+                                    });
+                                  },
+                                  icon: const Icon(
+                                    Icons.close_rounded,
+                                    size: 19,
+                                  ),
+                                ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        height: 38,
+                        child: ListView.separated(
+                          key: const ValueKey('order-filter-list'),
+                          scrollDirection: Axis.horizontal,
+                          itemCount: AdminOrderFilter.values.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 8),
+                          itemBuilder: (context, index) {
+                            final filter = AdminOrderFilter.values[index];
+                            final count = searchedOrders
+                                .where((order) => filter.matches(order))
+                                .length;
+                            return _OrderFilterChip(
+                              label: filter.label,
+                              count: count,
+                              selected: _filter == filter,
+                              onTap: () {
+                                setState(() {
+                                  _filter = filter;
+                                });
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: visibleOrders.isEmpty
+                      ? AppEmptyState(
+                          icon: Icons.search_off_rounded,
+                          title: 'No matching orders',
+                          message: hasActiveFilters
+                              ? 'Try a different search or filter.'
+                              : 'New customer orders will appear here.',
+                          actionLabel: hasActiveFilters
+                              ? 'Clear filters'
+                              : null,
+                          onAction: hasActiveFilters ? _clearFilters : null,
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+                          itemCount: visibleOrders.length,
+                          itemBuilder: (context, index) {
+                            final order = visibleOrders[index];
+                            return _AdminOrderCard(
+                              order: order,
+                              onTap: () => _showOrder(context, order),
+                            );
+                          },
+                        ),
+                ),
+              ],
             );
           },
         ),
@@ -76,6 +246,76 @@ class AdminOrdersScreen extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _OrderFilterChip extends StatelessWidget {
+  const _OrderFilterChip({
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+          decoration: BoxDecoration(
+            color: selected ? AppColors.leaf : AppColors.surface,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: selected ? AppColors.leaf : AppColors.border,
+            ),
+          ),
+          child: Text(
+            '$label ($count)',
+            style: textTheme.labelMedium?.copyWith(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: selected ? Colors.white : AppColors.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _UnassignedChip extends StatelessWidget {
+  const _UnassignedChip();
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: AppColors.warningSoft,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: AppColors.warning.withValues(alpha: 0.25)),
+      ),
+      child: Text(
+        'Unassigned',
+        style: textTheme.labelSmall?.copyWith(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          color: AppColors.warningText,
+        ),
+      ),
     );
   }
 }
@@ -143,7 +383,10 @@ class _AdminOrderCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              OrderStatusChip(status: order.status),
+              if (order.canBeClaimed)
+                const _UnassignedChip()
+              else
+                OrderStatusChip(status: order.status),
             ],
           ),
           const SizedBox(height: 10),
@@ -231,6 +474,7 @@ class _AdminOrderSheet extends StatefulWidget {
 
 class _AdminOrderSheetState extends State<_AdminOrderSheet> {
   late final Stream<List<RiderApplication>> _ridersStream;
+  late final Stream<Order?> _orderStream;
   String? _riderId;
   bool _busy = false;
 
@@ -238,18 +482,24 @@ class _AdminOrderSheetState extends State<_AdminOrderSheet> {
   void initState() {
     super.initState();
     _ridersStream = context.read<RoleService>().watchApprovedRiders();
+    _orderStream = context.read<OrderService>().watchOrder(widget.order.id);
   }
 
   Future<void> _run(Future<void> Function() action) async {
+    if (_busy) {
+      return;
+    }
     setState(() {
       _busy = true;
     });
     final messenger = ScaffoldMessenger.of(context);
+    var closed = false;
     try {
       await action();
       if (!mounted) {
         return;
       }
+      closed = true;
       Navigator.of(context).pop();
       messenger.showSnackBar(const SnackBar(content: Text('Order updated.')));
     } on OrderFailure catch (failure) {
@@ -257,8 +507,15 @@ class _AdminOrderSheetState extends State<_AdminOrderSheet> {
         return;
       }
       messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not update this order.')),
+      );
     } finally {
-      if (mounted) {
+      if (mounted && !closed) {
         setState(() {
           _busy = false;
         });
@@ -277,6 +534,9 @@ class _AdminOrderSheetState extends State<_AdminOrderSheet> {
   }
 
   Future<void> _cancel() async {
+    if (_busy) {
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -306,7 +566,31 @@ class _AdminOrderSheetState extends State<_AdminOrderSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final order = widget.order;
+    return StreamBuilder<Order?>(
+      stream: _orderStream,
+      initialData: widget.order,
+      builder: (context, snapshot) {
+        if (snapshot.hasError && !snapshot.hasData) {
+          return Scaffold(
+            backgroundColor: AppColors.background,
+            appBar: const GradientAppBar(
+              title: 'Order details',
+              automaticallyImplyLeading: false,
+            ),
+            body: const SafeArea(
+              top: false,
+              child: AppErrorState(
+                message: 'Could not load this order. Check your connection.',
+              ),
+            ),
+          );
+        }
+        return _buildSheet(context, snapshot.data ?? widget.order);
+      },
+    );
+  }
+
+  Widget _buildSheet(BuildContext context, Order order) {
     final textTheme = Theme.of(context).textTheme;
     final terminal =
         order.status == OrderStatuses.delivered ||
@@ -331,7 +615,14 @@ class _AdminOrderSheetState extends State<_AdminOrderSheet> {
           stream: _ridersStream,
           builder: (context, snapshot) {
             final riders = snapshot.data ?? const <RiderApplication>[];
-            final activeRiders = riders.where((rider) => rider.active).toList();
+            final activeRiders =
+                riders.where((rider) => rider.active).toList(growable: false)
+                  ..sort((a, b) {
+                    if (a.isOnline != b.isOnline) {
+                      return a.isOnline ? -1 : 1;
+                    }
+                    return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+                  });
             if (_riderId == null) {
               final current = activeRiders.where(
                 (rider) => rider.uid == order.riderId,
@@ -344,9 +635,19 @@ class _AdminOrderSheetState extends State<_AdminOrderSheet> {
                 !activeRiders.any((rider) => rider.uid == _riderId)) {
               _riderId = null;
             }
+            RiderApplication? selectedRider;
+            if (_riderId != null) {
+              for (final rider in activeRiders) {
+                if (rider.uid == _riderId) {
+                  selectedRider = rider;
+                  break;
+                }
+              }
+            }
             return OrderDetailsView(
               order: order,
               showInternal: true,
+              showDeliveryAttempts: true,
               actions: terminal
                   ? Container(
                       padding: const EdgeInsets.all(14),
@@ -421,6 +722,7 @@ class _AdminOrderSheetState extends State<_AdminOrderSheet> {
                             DropdownButtonFormField<String>(
                               key: ValueKey<String?>('rider-$_riderId'),
                               initialValue: _riderId,
+                              isExpanded: true,
                               decoration: const InputDecoration(
                                 labelText: 'Rider',
                                 prefixIcon: Icon(Icons.two_wheeler_outlined),
@@ -431,7 +733,10 @@ class _AdminOrderSheetState extends State<_AdminOrderSheet> {
                                       value: rider.uid,
                                       child: Text(
                                         '${rider.name} • '
-                                        '${rider.vehicleNumber}',
+                                        '${rider.vehicleNumber} • '
+                                        '${rider.isOnline ? 'Online' : 'Offline'}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
                                   )
@@ -444,6 +749,50 @@ class _AdminOrderSheetState extends State<_AdminOrderSheet> {
                                       });
                                     },
                             ),
+                          if (selectedRider != null &&
+                              !selectedRider.isOnline) ...[
+                            const SizedBox(height: 10),
+                            Container(
+                              key: const ValueKey('offline-rider-warning'),
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: AppColors.warningSoft,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: AppColors.warning.withValues(
+                                    alpha: 0.25,
+                                  ),
+                                ),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Padding(
+                                    padding: EdgeInsets.only(top: 1),
+                                    child: Icon(
+                                      Icons.wifi_off_rounded,
+                                      size: 17,
+                                      color: AppColors.warningText,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      '${selectedRider.name} is offline. '
+                                      'New requests are paused, but assigned '
+                                      'deliveries still appear in their My '
+                                      'deliveries tab.',
+                                      style: textTheme.bodySmall?.copyWith(
+                                        fontSize: 12,
+                                        height: 1.35,
+                                        color: AppColors.warningText,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 12),
                           GradientButton(
                             label: order.riderId == null

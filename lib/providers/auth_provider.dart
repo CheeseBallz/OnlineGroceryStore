@@ -10,6 +10,7 @@ import '../models/role_models.dart';
 import '../models/user_profile.dart';
 import '../services/auth_service.dart';
 import '../services/role_service.dart';
+import '../utils/validators.dart';
 
 enum AuthStatus { loading, authenticated, unauthenticated }
 
@@ -52,6 +53,7 @@ class AuthProvider extends ChangeNotifier {
   UserAccess? _access;
   bool _isBusy = false;
   String? _errorMessage;
+  String? _accessError;
 
   int _failedAttempts = 0;
   DateTime? _cooldownUntil;
@@ -62,6 +64,10 @@ class AuthProvider extends ChangeNotifier {
   UserAccess? get access => _access;
   bool get isBusy => _isBusy;
   String? get errorMessage => _errorMessage;
+
+  /// Non-null when the signed-in user's role stream failed. AuthGate shows a
+  /// retry screen instead of silently falling back to the customer shell.
+  String? get accessError => _accessError;
 
   int get failedAttempts => _failedAttempts;
   int get attemptsLeft {
@@ -77,6 +83,7 @@ class AuthProvider extends ChangeNotifier {
     _accessSubscription = null;
     _user = user;
 
+    _accessError = null;
     if (user == null) {
       _access = null;
       _status = AuthStatus.unauthenticated;
@@ -102,16 +109,21 @@ class AuthProvider extends ChangeNotifier {
         .listen(
           (access) {
             _access = access;
+            _accessError = null;
             _status = AuthStatus.authenticated;
             _notify();
           },
-          onError: (Object error) {
-            _access = const UserAccess.user();
-            _status = AuthStatus.authenticated;
-            _errorMessage = 'Could not load account permissions. Some features may be unavailable.';
-            _notify();
-          },
+          onError: (Object error) => _handleAccessError(),
         );
+  }
+
+  void _handleAccessError() {
+    _access = null;
+    _accessError =
+        'Could not load your account permissions. Check your connection and retry.';
+    _errorMessage = _accessError;
+    _status = AuthStatus.authenticated;
+    _notify();
   }
 
   void _handleAuthStreamError(Object error) {
@@ -292,15 +304,22 @@ class AuthProvider extends ChangeNotifier {
       _notify();
       return false;
     }
+    final validationError = Validators.phone(phone);
+    if (validationError != null) {
+      _errorMessage = validationError;
+      _notify();
+      return false;
+    }
     if (_isBusy) {
       return false;
     }
 
+    final digits = Validators.normalizeDigits(phone);
     _isBusy = true;
     _errorMessage = null;
     _notify();
     try {
-      await _authService.updatePhone(uid: uid, phone: phone);
+      await _authService.updatePhone(uid: uid, phone: digits);
       return true;
     } on AuthFailure catch (failure) {
       _errorMessage = failure.message;
@@ -321,6 +340,12 @@ class AuthProvider extends ChangeNotifier {
       _notify();
       return false;
     }
+    final validationError = Validators.address(address);
+    if (validationError != null) {
+      _errorMessage = validationError;
+      _notify();
+      return false;
+    }
     if (_isBusy) {
       return false;
     }
@@ -329,7 +354,7 @@ class AuthProvider extends ChangeNotifier {
     _errorMessage = null;
     _notify();
     try {
-      await _authService.updateAddress(uid: uid, address: address);
+      await _authService.updateAddress(uid: uid, address: address.trim());
       return true;
     } on AuthFailure catch (failure) {
       _errorMessage = failure.message;
@@ -352,6 +377,7 @@ class AuthProvider extends ChangeNotifier {
     }
     _accessSubscription?.cancel();
     _access = null;
+    _accessError = null;
     _status = AuthStatus.loading;
     _notify();
     _accessSubscription = roleService
@@ -359,15 +385,11 @@ class AuthProvider extends ChangeNotifier {
         .listen(
           (access) {
             _access = access;
+            _accessError = null;
             _status = AuthStatus.authenticated;
             _notify();
           },
-          onError: (Object error) {
-            _access = const UserAccess.user();
-            _status = AuthStatus.authenticated;
-            _errorMessage = 'Could not load account permissions. Some features may be unavailable.';
-            _notify();
-          },
+          onError: (Object error) => _handleAccessError(),
         );
   }
 

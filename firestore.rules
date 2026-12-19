@@ -3,15 +3,23 @@ rules_version = '2';
 // Online Grocery Store - Cloud Firestore security rules.
 //
 // Collections:
-//   users/{uid}          customer/rider profile
-//   roles/{uid}          admin/rider role (only admin writes)
-//   riderRequests/{uid}  rider application + approval state
-//   products/{id}        Firestore catalog
-//   orders/{id}          customer order + rider lifecycle
-//   complaints/{id}      support complaints
+//   users/{uid}             customer/rider profile + devices/{deviceId}
+//   roles/{uid}             admin/rider role (admin writes only)
+//   riderRequests/{uid}     rider application + approval state
+//   products/{id}           Firestore catalog
+//   orders/{trackingId}     full customer order + rider lifecycle
+//   orderPool/{trackingId}  sanitized pending-order pool (no customer PII)
+//   complaints/{id}         support complaints with stable ticket codes
 //
 // Deploy from Firebase Console -> Firestore Database -> Rules, or with
-// `firebase deploy --only firestore:rules` after installing the CLI.
+// `firebase deploy --only firestore:rules` after installing the CLI and
+// selecting the project used by the app.
+//
+// NOTE: Firestore rules cannot loop over an arbitrary `items` list, so item
+// prices/subtotal authenticity must ultimately be enforced by a trusted
+// backend (Cloud Function) before production launch. These rules enforce the
+// order shape, immutable identity/financial fields, server timestamps, fee
+// formula and lifecycle transitions.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -38,6 +46,22 @@ service cloud.firestore {
       return signedIn() && hasRole(request.auth.uid, 'rider');
     }
 
+    function isApprovedRider(uid) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/roles/$(uid))
+        && exists(/databases/$(database)/documents/riderRequests/$(uid))
+        && get(/databases/$(database)/documents/roles/$(uid)).data.role == 'rider'
+        && get(/databases/$(database)/documents/roles/$(uid)).data.active == true
+        && get(/databases/$(database)/documents/riderRequests/$(uid)).data.status == 'approved'
+        && get(/databases/$(database)/documents/riderRequests/$(uid)).data.active == true;
+    }
+
+    function isRiderOnline(uid) {
+      return isApprovedRider(uid)
+        && get(/databases/$(database)/documents/riderRequests/$(uid))
+              .data.isOnline == true;
+    }
+
     function isOwner(uid) {
       return signedIn() && request.auth.uid == uid;
     }
@@ -46,21 +70,86 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
     }
 
+    function isString(value, minLen, maxLen) {
+      return value is string
+        && value.size() >= minLen
+        && value.size() <= maxLen;
+    }
+
+    function isPhone(value) {
+      return value is string && value.matches('^03[0-9]{9}$');
+    }
+
+    function isCnic(value) {
+      return value is string && value.matches('^[0-9]{13}$');
+    }
+
+    function isEmail(value) {
+      return isString(value, 3, 254) && value.matches('^[^@]+@[^@]+$');
+    }
+
+    function isTrackingId(value) {
+      return value is string && value.matches('^TRK[0-9]{12}$');
+    }
+
+    function validUserProfile(data) {
+      let baseOk = data.keys().hasOnly([
+            'name', 'email', 'username', 'phone', 'address', 'createdAt',
+            'updatedAt'
+          ])
+        && data.keys().hasAll(['name', 'email', 'username', 'phone', 'createdAt'])
+        && isString(data.name, 2, 100)
+        && isEmail(data.email)
+        && isString(data.username, 0, 50)
+        && (data.phone == '' || isPhone(data.phone))
+        && data.createdAt is timestamp
+        && (!('address' in data) || isString(data.address, 0, 300))
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+      return baseOk;
+    }
+
     // ------------------------------------------------------------------
     // users/{uid}
-    // A user can read/update their own profile. Admins can read any profile.
+    // Owners read/update a bounded profile; email/createdAt are immutable.
     // ------------------------------------------------------------------
     match /users/{uid} {
-      allow read: if isOwner(uid) || isAdmin();
-      allow create: if isOwner(uid);
-      allow update: if isOwner(uid) || isAdmin();
+      allow read: if isOwner(uid);
+      allow read: if isAdmin();
+
+      allow create: if isOwner(uid)
+        && validUserProfile(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && (!('updatedAt' in request.resource.data)
+            || request.resource.data.updatedAt == request.time)
+        && (!('address' in request.resource.data)
+            || isString(request.resource.data.address, 5, 300));
+
+      allow update: if isOwner(uid)
+        && changedOnly(['name', 'username', 'phone', 'address', 'updatedAt'])
+        && validUserProfile(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.updatedAt == request.time;
+
       allow delete: if false;
 
       // FCM device tokens owned by this user. The client stores one document
       // per token and deletes it on logout; Cloud Functions read it with the
-      // Admin SDK to send rider-accepted order notifications.
+      // Admin SDK to send order notifications.
       match /devices/{deviceId} {
-        allow read, create, update, delete: if isOwner(uid);
+        function validDevice(data) {
+          return data.keys().hasOnly(['token', 'platform', 'updatedAt'])
+            && data.keys().hasAll(['token', 'platform', 'updatedAt'])
+            && data.token == deviceId
+            && isString(data.token, 10, 4096)
+            && data.platform is string
+            && data.platform in ['android', 'fuchsia', 'ios', 'linux', 'macos', 'windows']
+            && data.updatedAt == request.time;
+        }
+
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid) && validDevice(request.resource.data);
+        allow delete: if isOwner(uid);
       }
     }
 
@@ -70,105 +159,485 @@ service cloud.firestore {
     // The first admin is created manually in the Firebase Console.
     // ------------------------------------------------------------------
     match /roles/{uid} {
-      allow read: if isOwner(uid) || isAdmin();
-      allow create, update, delete: if isAdmin();
+      function validRole(data) {
+        return data.keys().hasOnly(['role', 'active', 'updatedAt'])
+          && data.role in ['admin', 'rider']
+          && data.active is bool;
+      }
+
+      allow read: if isOwner(uid);
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        && validRole(request.resource.data)
+        && request.resource.data.keys().hasAll(['role', 'active', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAdmin()
+        && changedOnly(['role', 'active', 'updatedAt'])
+        && validRole(request.resource.data)
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isAdmin();
     }
 
     // ------------------------------------------------------------------
     // riderRequests/{uid}
-    // Riders create their own pending application. Admins approve/reject.
-    // A rejected rider may update their own application back to pending.
+    // Riders create their own pending application. Admins approve/reject and
+    // toggle active. A rejected rider may update their own application back to
+    // pending with bounded fields and types.
     // ------------------------------------------------------------------
     match /riderRequests/{uid} {
-      allow read: if isOwner(uid) || isAdmin();
+      function validApplication(data) {
+        return data.keys().hasOnly([
+              'name', 'email', 'phone', 'cnic', 'licenseNumber',
+              'vehicleNumber', 'status', 'active', 'isOnline', 'createdAt',
+              'updatedAt', 'reviewedBy', 'reviewedAt'
+            ])
+          && data.keys().hasAll([
+            'name', 'email', 'phone', 'cnic', 'licenseNumber',
+            'vehicleNumber', 'status', 'active', 'createdAt', 'updatedAt'
+          ])
+          && isString(data.name, 2, 100)
+          && isEmail(data.email)
+          && isPhone(data.phone)
+          && isCnic(data.cnic)
+          && isString(data.licenseNumber, 4, 50)
+          && isString(data.vehicleNumber, 3, 50)
+          && data.status is string
+          && data.status in ['pending', 'approved', 'rejected']
+          && data.active is bool
+          && (!('isOnline' in data) || data.isOnline is bool)
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp
+          && (!('reviewedBy' in data)
+              || data.reviewedBy == null
+              || isString(data.reviewedBy, 1, 128))
+          && (!('reviewedAt' in data)
+              || data.reviewedAt == null
+              || data.reviewedAt is timestamp);
+      }
+
+      allow read: if isOwner(uid);
+      allow read: if isAdmin();
+
       allow create: if isOwner(uid)
+        && request.resource.data.keys().hasOnly([
+          'name', 'email', 'phone', 'cnic', 'licenseNumber',
+          'vehicleNumber', 'status', 'active', 'isOnline', 'createdAt',
+          'updatedAt'
+        ])
+        && validApplication(request.resource.data)
         && request.resource.data.status == 'pending'
-        && request.resource.data.name is string
-        && request.resource.data.email is string
-        && request.resource.data.phone is string
-        && request.resource.data.cnic is string
-        && request.resource.data.licenseNumber is string
-        && request.resource.data.vehicleNumber is string;
-      allow update: if isAdmin()
-        || (isOwner(uid)
+        && request.resource.data.active == true
+        && (!('isOnline' in request.resource.data)
+            || request.resource.data.isOnline == false)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if (
+          isAdmin()
+          && validApplication(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.updatedAt == request.time
+          && (
+            (request.resource.data.status == resource.data.status
+              && changedOnly(['active', 'isOnline', 'updatedAt']))
+            || (request.resource.data.status in ['approved', 'rejected']
+              && changedOnly([
+                'status', 'active', 'isOnline', 'reviewedBy', 'reviewedAt',
+                'updatedAt'
+              ])
+              && request.resource.data.reviewedBy == request.auth.uid
+              && request.resource.data.reviewedAt == request.time)
+          )
+        ) || (
+          isOwner(uid)
           && resource.data.status == 'rejected'
-          && request.resource.data.status == 'pending');
+          && request.resource.data.status == 'pending'
+          && changedOnly([
+            'name', 'email', 'phone', 'cnic', 'licenseNumber',
+            'vehicleNumber', 'status', 'active', 'isOnline', 'reviewedBy',
+            'reviewedAt', 'updatedAt'
+          ])
+          && validApplication(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.email == resource.data.email
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.active == true
+          && (!('isOnline' in request.resource.data)
+              || request.resource.data.isOnline == false)
+          && request.resource.data.reviewedBy == null
+          && request.resource.data.reviewedAt == null
+        ) || (
+          isOwner(uid)
+          && resource.data.status == 'approved'
+          && resource.data.active == true
+          && isRider()
+          && changedOnly(['isOnline', 'updatedAt'])
+          && request.resource.data.isOnline is bool
+          && request.resource.data.updatedAt == request.time
+          && validApplication(request.resource.data)
+        );
+
       allow delete: if isAdmin();
     }
 
     // ------------------------------------------------------------------
     // products/{id}
-    // Signed-in customers can read active products. Admin can read all and
-    // write everything (including the hidden weightKg field).
+    // Signed-in users read active products. Admins can read all and write
+    // bounded product documents (including hidden weightKg).
     // ------------------------------------------------------------------
     match /products/{id} {
-      allow read: if signedIn()
-        && (resource.data.active == true || isAdmin());
-      allow create, update, delete: if isAdmin();
+      function validProduct(data) {
+        return data.keys().hasOnly([
+              'name', 'price', 'unit', 'category', 'weightKg', 'active',
+              'imageUrl', 'description', 'createdAt', 'updatedAt'
+            ])
+          && data.keys().hasAll([
+            'name', 'price', 'unit', 'category', 'weightKg', 'active',
+            'imageUrl', 'description'
+          ])
+          && isString(data.name, 1, 100)
+          && data.price is number && data.price > 0 && data.price <= 1000000
+          && isString(data.unit, 1, 30)
+          && isString(data.category, 1, 50)
+          && data.weightKg is number && data.weightKg > 0 && data.weightKg <= 1000
+          && data.active is bool
+          && isString(data.imageUrl, 0, 500)
+          && (data.imageUrl == '' || data.imageUrl.matches('^https?://.*'))
+          && isString(data.description, 0, 1000)
+          && (!('createdAt' in data) || data.createdAt is timestamp)
+          && (!('updatedAt' in data) || data.updatedAt is timestamp);
+      }
+
+      allow read: if isAdmin();
+      allow read: if signedIn() && resource.data.active == true;
+
+      allow create: if isAdmin()
+        && validProduct(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && changedOnly([
+          'name', 'price', 'unit', 'category', 'weightKg', 'active',
+          'imageUrl', 'description', 'updatedAt'
+        ])
+        && validProduct(request.resource.data)
+        && (!('createdAt' in resource.data)
+            || request.resource.data.createdAt == resource.data.createdAt)
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAdmin();
     }
 
     // ------------------------------------------------------------------
-    // orders/{id}
-    // Create: customer creates their own pending order.
-    // Read:   owner, admin, or a rider (pending pool / own assignment).
-    // Update: admin, or the assigned rider performing a valid transition.
+    // orders/{trackingId}
     // ------------------------------------------------------------------
+    function distanceFeeFor(distanceKm) {
+      return distanceKm <= 5 ? 100 : (distanceKm <= 10 ? 200 : 300);
+    }
+
+    function weightFeeFor(weightKg) {
+      return weightKg <= 5 ? 0 : (weightKg <= 10 ? 50 : 100);
+    }
+
+    function itemFeeFor(lines) {
+      return lines <= 2 ? 0 : (lines <= 5 ? 25 : 50);
+    }
+
+    function expectedDeliveryFee(distanceKm, weightKg, lines) {
+      return distanceFeeFor(distanceKm)
+        + weightFeeFor(weightKg)
+        + itemFeeFor(lines);
+    }
+
+    function validOrderCreate(data, orderId) {
+      return data.keys().hasOnly([
+            'uid', 'items', 'subtotal', 'deliveryFee', 'total',
+            'paymentMethod', 'paymentStatus', 'deliveryAddress',
+            'billingAddress', 'distanceKm', 'trackingId', 'customerName',
+            'customerPhone', 'deliveryLat', 'deliveryLng', 'totalWeightKg',
+            'lineCount', 'status', 'riderId', 'riderName',
+            'deliveryAttempts', 'blockedRiderIds', 'createdAt', 'updatedAt'
+          ])
+        && data.keys().hasAll([
+          'uid', 'items', 'subtotal', 'deliveryFee', 'total',
+          'paymentMethod', 'paymentStatus', 'deliveryAddress',
+          'billingAddress', 'distanceKm', 'trackingId', 'customerName',
+          'customerPhone', 'deliveryLat', 'deliveryLng', 'totalWeightKg',
+          'lineCount', 'status', 'riderId', 'riderName',
+          'deliveryAttempts', 'blockedRiderIds', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && isTrackingId(data.trackingId)
+        && data.trackingId == orderId
+        && data.status == 'pending'
+        && data.riderId == null
+        && data.riderName == null
+        && data.items is list
+        && data.items.size() >= 1
+        && data.items.size() <= 100
+        && data.lineCount is int
+        && data.lineCount == data.items.size()
+        && data.totalWeightKg is number
+        && data.totalWeightKg > 0
+        && data.totalWeightKg <= 10000
+        && data.distanceKm is number
+        && data.distanceKm > 0
+        && data.distanceKm <= 20
+        && data.subtotal is number
+        && data.subtotal > 0
+        && data.subtotal <= 10000000
+        && data.deliveryFee is number
+        && data.deliveryFee >= expectedDeliveryFee(
+              data.distanceKm, data.totalWeightKg, data.lineCount
+            ) - 0.001
+        && data.deliveryFee <= expectedDeliveryFee(
+              data.distanceKm, data.totalWeightKg, data.lineCount
+            ) + 0.001
+        && data.total is number
+        && data.total >= data.subtotal + data.deliveryFee - 0.01
+        && data.total <= data.subtotal + data.deliveryFee + 0.01
+        && data.total <= 10000000
+        && data.paymentMethod in ['cod', 'card']
+        && (
+          (data.paymentMethod == 'cod' && data.paymentStatus == 'pending')
+          || (data.paymentMethod == 'card' && data.paymentStatus == 'simulated_paid')
+        )
+        && isString(data.deliveryAddress, 5, 300)
+        && isString(data.billingAddress, 5, 300)
+        && isString(data.customerName, 2, 100)
+        && isPhone(data.customerPhone)
+        && data.deliveryLat is number
+        && data.deliveryLat >= -90
+        && data.deliveryLat <= 90
+        && data.deliveryLng is number
+        && data.deliveryLng >= -180
+        && data.deliveryLng <= 180
+        && (data.deliveryLat != 0 || data.deliveryLng != 0)
+        && data.deliveryAttempts is list
+        && data.deliveryAttempts.size() == 0
+        && data.blockedRiderIds is list
+        && data.blockedRiderIds.size() == 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function validReturnAttempt(data, riderName) {
+      let attempts = data.deliveryAttempts;
+      let lastAttempt = attempts[attempts.size() - 1];
+      return lastAttempt.keys().hasOnly(['riderId', 'riderName', 'reason', 'at'])
+        && lastAttempt.keys().hasAll(['riderId', 'riderName', 'reason', 'at'])
+        && lastAttempt.riderId == request.auth.uid
+        && lastAttempt.riderName == riderName
+        && isString(lastAttempt.reason, 1, 300)
+        && lastAttempt.at is timestamp;
+    }
+
     match /orders/{orderId} {
       allow create: if signedIn()
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.status == 'pending'
-        && request.resource.data.riderId == null
-        && request.resource.data.items is list
-        && request.resource.data.subtotal >= 0
-        && request.resource.data.deliveryFee >= 0
-        && request.resource.data.total >= request.resource.data.subtotal;
+        && validOrderCreate(request.resource.data, orderId);
 
-      allow read: if isAdmin()
-        || (signedIn() && resource.data.uid == request.auth.uid)
-        || (isRider() && (
-          resource.data.status == 'pending'
-          || resource.data.riderId == request.auth.uid
-        ));
+      allow read: if isAdmin();
+      allow read: if signedIn() && resource.data.uid == request.auth.uid;
+      allow read: if isRider() && resource.data.riderId == request.auth.uid;
 
+      // Admin transitions: assign only approved active riders, unassign only
+      // assigned orders, cancel only non-terminal orders.
       allow update: if isAdmin()
-        || (isRider()
+          && resource.data.status in ['pending', 'assigned']
+          && (
+            (request.resource.data.status == 'assigned'
+              && changedOnly([
+                'status', 'riderId', 'riderName', 'assignedAt', 'updatedAt'
+              ])
+              && request.resource.data.riderId is string
+              && request.resource.data.riderId.size() > 0
+              && isApprovedRider(request.resource.data.riderId)
+              && isString(request.resource.data.riderName, 2, 100)
+              && request.resource.data.assignedAt == request.time
+              && request.resource.data.updatedAt == request.time)
+            || (resource.data.status == 'assigned'
+              && request.resource.data.status == 'pending'
+              && request.resource.data.riderId == null
+              && request.resource.data.riderName == null
+              && request.resource.data.assignedAt == null
+              && changedOnly([
+                'status', 'riderId', 'riderName', 'assignedAt', 'updatedAt'
+              ])
+              && request.resource.data.updatedAt == request.time)
+            || (request.resource.data.status == 'cancelled'
+              && request.resource.data.riderId == null
+              && request.resource.data.riderName == null
+              && request.resource.data.assignedAt == null
+              && request.resource.data.cancelledAt == request.time
+              && changedOnly([
+                'status', 'riderId', 'riderName', 'assignedAt',
+                'cancelledAt', 'updatedAt'
+              ])
+              && request.resource.data.updatedAt == request.time)
+          )
+        // Rider claims a pending order. The rider must be online and their
+        // name must match their profile.
+        || (isRiderOnline(request.auth.uid)
           && resource.data.status == 'pending'
           && resource.data.riderId == null
+          && resource.data.deliveryAttempts.size() < 5
           && request.resource.data.status == 'assigned'
           && request.resource.data.riderId == request.auth.uid
+          && isString(request.resource.data.riderName, 2, 100)
+          && request.resource.data.riderName == get(
+                /databases/$(database)/documents/users/$(request.auth.uid)
+              ).data.name
+          && request.resource.data.assignedAt == request.time
           && changedOnly([
             'status', 'riderId', 'riderName', 'assignedAt', 'updatedAt'
-          ]))
+          ])
+          && request.resource.data.updatedAt == request.time)
+        // Assigned rider returns the order to the pool with a capped,
+        // shape-checked attempt append.
         || (isRider()
           && resource.data.status == 'assigned'
           && resource.data.riderId == request.auth.uid
+          && resource.data.deliveryAttempts.size() < 5
           && request.resource.data.status == 'pending'
           && request.resource.data.riderId == null
+          && request.resource.data.riderName == null
+          && request.resource.data.assignedAt == null
+          && request.resource.data.deliveryAttempts is list
+          && request.resource.data.deliveryAttempts.size()
+              == resource.data.deliveryAttempts.size() + 1
+          && request.resource.data.deliveryAttempts.size() <= 5
+          && validReturnAttempt(request.resource.data, resource.data.riderName)
           && changedOnly([
             'status', 'riderId', 'riderName', 'assignedAt',
-            'deliveryAttempts', 'blockedRiderIds', 'updatedAt'
-          ]))
+            'deliveryAttempts', 'updatedAt'
+          ])
+          && request.resource.data.updatedAt == request.time)
+        // Assigned rider delivers the order.
         || (isRider()
           && resource.data.status == 'assigned'
           && resource.data.riderId == request.auth.uid
           && request.resource.data.status == 'delivered'
-          && changedOnly(['status', 'deliveredAt', 'updatedAt']));
+          && request.resource.data.deliveredAt == request.time
+          && changedOnly(['status', 'deliveredAt', 'updatedAt'])
+          && request.resource.data.updatedAt == request.time);
 
       allow delete: if false;
     }
 
     // ------------------------------------------------------------------
-    // complaints/{id}
-    // Customers create their own unresolved complaint. Admins read/resolve.
+    // orderPool/{orderId}
+    // Sanitized, rider-readable summary for unclaimed orders. It mirrors just
+    // tracking ID, delivery fee, total, distance and line count so riders never
+    // receive customer name/phone/address/coordinates before claiming.
+    // ------------------------------------------------------------------
+    function validPool(data) {
+      return data.keys().hasOnly([
+            'trackingId', 'status', 'deliveryFee', 'total', 'distanceKm',
+            'lineCount', 'createdAt', 'updatedAt'
+          ])
+        && data.keys().hasAll([
+          'trackingId', 'status', 'deliveryFee', 'total', 'distanceKm',
+          'lineCount', 'createdAt', 'updatedAt'
+        ])
+        && isTrackingId(data.trackingId)
+        && data.status == 'pending'
+        && data.deliveryFee is number
+        && data.deliveryFee >= 100
+        && data.deliveryFee <= 450
+        && data.total is number
+        && data.total > 0
+        && data.distanceKm is number
+        && data.distanceKm > 0
+        && data.distanceKm <= 20
+        && data.lineCount is int
+        && data.lineCount >= 1
+        && data.lineCount <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function poolMatchesOrder(orderId, pool) {
+      let order = getAfter(
+        /databases/$(database)/documents/orders/$(orderId)
+      ).data;
+      return order.trackingId == orderId
+        && order.status == 'pending'
+        && order.riderId == null
+        && pool.trackingId == order.trackingId
+        && pool.status == 'pending'
+        && pool.deliveryFee >= order.deliveryFee - 0.001
+        && pool.deliveryFee <= order.deliveryFee + 0.001
+        && pool.total >= order.total - 0.001
+        && pool.total <= order.total + 0.001
+        && pool.distanceKm >= order.distanceKm - 0.0001
+        && pool.distanceKm <= order.distanceKm + 0.0001
+        && pool.lineCount == order.lineCount;
+    }
+
+    match /orderPool/{orderId} {
+      allow read: if isAdmin();
+      allow read: if isRider();
+
+      // Customers create the sanitized pool entry atomically with their order;
+      // admins/riders recreate it when returning or unassigning an order.
+      allow create: if (isAdmin()
+          || isRider()
+          || (signedIn()
+            && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.uid
+                == request.auth.uid))
+        && validPool(request.resource.data)
+        && poolMatchesOrder(orderId, request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if (isAdmin() || isRider())
+        && changedOnly([
+          'trackingId', 'status', 'deliveryFee', 'total', 'distanceKm',
+          'lineCount', 'updatedAt'
+        ])
+        && validPool(request.resource.data)
+        && poolMatchesOrder(orderId, request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAdmin()
+        || (isRider()
+          && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.riderId
+              == request.auth.uid
+          && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.status
+              == 'assigned');
+    }
+
+    // ------------------------------------------------------------------
+    // complaints/{complaintId}
+    // Customers create and read their own complaints. Admins read/resolve.
     // ------------------------------------------------------------------
     match /complaints/{complaintId} {
       allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'uid', 'text', 'ticketCode', 'resolved', 'createdAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'uid', 'text', 'ticketCode', 'resolved', 'createdAt'
+        ])
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.text is string
-        && request.resource.data.text.size() >= 1
-        && request.resource.data.text.size() <= 100
-        && request.resource.data.resolved == false;
-      allow read, update: if isAdmin();
+        && isString(request.resource.data.text, 1, 500)
+        && request.resource.data.ticketCode is string
+        && request.resource.data.ticketCode.matches('^CMP-[A-Z0-9]{8}$')
+        && request.resource.data.resolved == false
+        && request.resource.data.createdAt == request.time;
+
+      allow read: if isAdmin();
+      allow read: if signedIn() && resource.data.uid == request.auth.uid;
+
+      allow update: if isAdmin()
+        && changedOnly(['resolved', 'resolvedAt'])
+        && request.resource.data.resolved == true
+        && request.resource.data.resolvedAt == request.time;
+
       allow delete: if false;
     }
 

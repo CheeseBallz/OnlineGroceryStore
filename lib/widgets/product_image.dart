@@ -1,39 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../models/product.dart';
-import '../theme/category_style.dart';
-
-/// Starter catalog IDs that may ship with a bundled photo at
-/// `assets/products/<id>.png`.
-const Set<String> seedProductIds = {
-  'apple',
-  'banana',
-  'milk',
-  'bread',
-  'rice',
-  'eggs',
-  'chicken',
-  'tomato',
-  'tea',
-  'oil',
-  'sugar',
-  'salt',
-  'butter',
-  'cheese',
-  'onion',
-  'potato',
-  'orange',
-  'coffee',
-  'fish',
-  'meat',
-};
+import '../theme/app_colors.dart';
 
 /// Product picture with graceful fallbacks.
 ///
 /// Resolution order:
-/// 1. Admin-entered `imageUrl` when it is an http(s) URL or an `assets/` path.
-/// 2. Bundled photo `assets/products/<id>.png` for starter products.
-/// 3. Category emoji tile (always works, even offline).
+/// 1. Admin-entered `imageUrl` when it is an http(s) URL.
+/// 2. Neutral generic basket tile (always works, even offline).
 class ProductImage extends StatelessWidget {
   const ProductImage({
     super.key,
@@ -75,7 +49,6 @@ class ProductImage extends StatelessWidget {
             width: resolvedWidth,
             height: resolvedHeight,
             errorBuilder: (_, _, _) => _Fallback(
-              product: product,
               size: size,
               width: width,
               height: height,
@@ -87,7 +60,6 @@ class ProductImage extends StatelessWidget {
                 return child;
               }
               return _Fallback(
-                product: product,
                 size: size,
                 width: width,
                 height: height,
@@ -100,60 +72,7 @@ class ProductImage extends StatelessWidget {
       );
     }
 
-    if (url.startsWith('assets/')) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
-        child: Container(
-          width: resolvedWidth,
-          height: resolvedHeight,
-          color: background ?? Colors.white,
-          padding: EdgeInsets.all(padding),
-          child: Image.asset(
-            url,
-            fit: fit,
-            width: resolvedWidth,
-            height: resolvedHeight,
-            errorBuilder: (_, _, _) => _Fallback(
-              product: product,
-              size: size,
-              width: width,
-              height: height,
-              radius: radius,
-              background: background,
-            ),
-          ),
-        ),
-      );
-    }
-
-    if (seedProductIds.contains(product.id)) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
-        child: Container(
-          width: resolvedWidth,
-          height: resolvedHeight,
-          color: background ?? const Color(0xFFF7F9F4),
-          padding: EdgeInsets.all(padding),
-          child: Image.asset(
-            'assets/products/${product.id}.png',
-            fit: fit,
-            width: resolvedWidth,
-            height: resolvedHeight,
-            errorBuilder: (_, _, _) => _Fallback(
-              product: product,
-              size: size,
-              width: width,
-              height: height,
-              radius: radius,
-              background: background,
-            ),
-          ),
-        ),
-      );
-    }
-
     return _Fallback(
-      product: product,
       size: size,
       width: width,
       height: height,
@@ -165,7 +84,6 @@ class ProductImage extends StatelessWidget {
 
 class _Fallback extends StatelessWidget {
   const _Fallback({
-    required this.product,
     this.size,
     this.width,
     this.height,
@@ -173,7 +91,6 @@ class _Fallback extends StatelessWidget {
     this.background,
   });
 
-  final Product product;
   final double? size;
   final double? width;
   final double? height;
@@ -182,7 +99,6 @@ class _Fallback extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = categoryStyleFor(product.category);
     final w = width ?? size;
     final h = height ?? size;
     final base = (size ?? (h != null && h.isFinite ? h : 72)).toDouble();
@@ -191,16 +107,14 @@ class _Fallback extends StatelessWidget {
       width: w,
       height: h,
       decoration: BoxDecoration(
-        color: background ?? style.background,
+        color: background ?? AppColors.mint,
         borderRadius: BorderRadius.circular(radius),
       ),
       alignment: Alignment.center,
-      child: Padding(
-        padding: EdgeInsets.all(base * 0.16),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(style.emoji, style: TextStyle(fontSize: base * 0.5)),
-        ),
+      child: Icon(
+        Icons.shopping_basket_rounded,
+        size: base * 0.42,
+        color: AppColors.forest.withValues(alpha: 0.65),
       ),
     );
   }

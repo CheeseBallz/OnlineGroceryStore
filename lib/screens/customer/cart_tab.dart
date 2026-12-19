@@ -34,7 +34,7 @@ class CartTab extends StatelessWidget {
     return ColoredBox(
       color: AppColors.background,
       child: Padding(
-        padding: EdgeInsets.only(bottom: customerNavInset(context) + 12),
+        padding: EdgeInsets.only(bottom: customerFloatingContentInset(context)),
         child: Column(
           children: [
             _CartHeader(totalQty: totalQty, lineCount: cart.itemCount),
@@ -158,6 +158,7 @@ class _CartTotalsBar extends StatelessWidget {
     final total = cart.subtotal;
 
     return Container(
+      key: const ValueKey('cart-totals-bar'),
       padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
       decoration: const BoxDecoration(
         color: AppColors.surface,

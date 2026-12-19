@@ -1,60 +1,54 @@
 import 'package:flutter/material.dart';
 
-/// Visual identity for a product category: an emoji glyph plus soft pastel
-/// background/foreground colors. Used by product image fallbacks, category
-/// tiles and tags.
+import 'app_colors.dart';
+
+/// Deterministic, neutral visual identity derived from a category name.
+///
+/// No category names, emojis or colors are hardcoded: any Firestore category
+/// gets a stable pastel background, accessible foreground and initial.
 class CategoryStyle {
   const CategoryStyle({
-    required this.emoji,
+    required this.initial,
     required this.background,
     required this.foreground,
   });
 
-  final String emoji;
+  /// Uppercase first letter of the category name, or `?` when empty.
+  final String initial;
+
   final Color background;
   final Color foreground;
 }
 
-const Map<String, CategoryStyle> _categoryStyles = {
-  'fruits': CategoryStyle(
-    emoji: '🍎',
-    background: Color(0xFFFFF0E1),
-    foreground: Color(0xFFDD7A2B),
-  ),
-  'vegetables': CategoryStyle(
-    emoji: '🥬',
-    background: Color(0xFFE9F6E3),
-    foreground: Color(0xFF3E8F33),
-  ),
-  'dairy': CategoryStyle(
-    emoji: '🥛',
-    background: Color(0xFFE9F2FB),
-    foreground: Color(0xFF3F7EC4),
-  ),
-  'bakery': CategoryStyle(
-    emoji: '🍞',
-    background: Color(0xFFFAF0E1),
-    foreground: Color(0xFFB0713A),
-  ),
-  'meat': CategoryStyle(
-    emoji: '🍖',
-    background: Color(0xFFFCECE9),
-    foreground: Color(0xFFC9564A),
-  ),
-  'pantry': CategoryStyle(
-    emoji: '🥫',
-    background: Color(0xFFF4F1E3),
-    foreground: Color(0xFF8B7B3E),
-  ),
-};
-
-const CategoryStyle _defaultCategoryStyle = CategoryStyle(
-  emoji: '🛒',
-  background: Color(0xFFEDF3E7),
-  foreground: Color(0xFF547A46),
-);
-
 CategoryStyle categoryStyleFor(String category) {
-  return _categoryStyles[category.trim().toLowerCase()] ??
-      _defaultCategoryStyle;
+  final label = category.trim();
+  if (label.isEmpty) {
+    return const CategoryStyle(
+      initial: '?',
+      background: AppColors.mint,
+      foreground: AppColors.forestDark,
+    );
+  }
+
+  final initial = String.fromCharCode(label.runes.first).toUpperCase();
+  final hash = _hashCategory(label.toLowerCase());
+  final hue = (hash % 360).toDouble();
+  final background = HSLColor.fromAHSL(1, hue, 0.55, 0.94).toColor();
+  final foreground = HSLColor.fromAHSL(1, hue, 0.52, 0.30).toColor();
+  return CategoryStyle(
+    initial: initial,
+    background: background,
+    foreground: foreground,
+  );
+}
+
+/// Stable FNV-1a hash so the generated palette never depends on Dart's
+/// randomized [String.hashCode].
+int _hashCategory(String value) {
+  var hash = 0x811C9DC5;
+  for (final codeUnit in value.codeUnits) {
+    hash ^= codeUnit;
+    hash = (hash * 0x01000193) & 0xFFFFFFFF;
+  }
+  return hash;
 }

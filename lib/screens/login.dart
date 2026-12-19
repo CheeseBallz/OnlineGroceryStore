@@ -9,7 +9,6 @@ import '../providers/auth_provider.dart';
 import '../theme/app_colors.dart';
 import '../utils/validators.dart';
 import '../widgets/brand_wordmark.dart';
-import '../widgets/fade_slide_in.dart';
 import '../widgets/gradient_button.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -40,9 +39,11 @@ class _LoginScreenState extends State<LoginScreen> {
     }
     FocusManager.instance.primaryFocus?.unfocus();
     final auth = context.read<AuthProvider>();
-    await auth.setKeepSignedIn(_keepSignedIn);
-    if (!mounted) {
-      return;
+    if (kIsWeb) {
+      await auth.setKeepSignedIn(_keepSignedIn);
+      if (!mounted) {
+        return;
+      }
     }
     await auth.login(_emailController.text.trim(), _passwordController.text);
     // Failures, cooldown and attempts-left feedback render inline from
@@ -101,98 +102,92 @@ class _LoginScreenState extends State<LoginScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              FadeSlideIn(
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    Text(
-                                      'Welcome Back',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .headlineMedium,
+                              Text(
+                                'Welcome Back',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .headlineMedium,
+                              ),
+                              const SizedBox(height: 20),
+                              _buildEmailField(),
+                              const SizedBox(height: 14),
+                              _buildPasswordField(canSubmit),
+                              const SizedBox(height: 4),
+                              if (kIsWeb)
+                                _buildOptionsRow(auth)
+                              else
+                                _buildNativeOptionsRow(auth),
+                              if (kIsWeb && !_keepSignedIn) ...[
+                                const SizedBox(height: 8),
+                                _buildWebPersistenceNote(),
+                              ],
+                              if (auth.errorMessage != null) ...[
+                                const SizedBox(height: 16),
+                                _MessageBanner(
+                                  icon: Icons.error_outline_rounded,
+                                  message: auth.errorMessage!,
+                                  background: AppColors.errorSoft,
+                                  foreground: AppColors.error,
+                                ),
+                              ],
+                              if (auth.isInCooldown) ...[
+                                const SizedBox(height: 10),
+                                _MessageBanner(
+                                  icon: Icons.timer_outlined,
+                                  message:
+                                      'Too many failed attempts. Try again in '
+                                      '${auth.cooldownSeconds} s.',
+                                  background: AppColors.warningSoft,
+                                  foreground: AppColors.warningText,
+                                ),
+                              ] else if (auth.failedAttempts > 0) ...[
+                                const SizedBox(height: 10),
+                                Text(
+                                  '${auth.attemptsLeft} '
+                                  '${auth.attemptsLeft == 1 ? 'attempt' : 'attempts'} left.',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 22),
+                              GradientButton(
+                                label: 'Log In',
+                                isLoading: auth.isBusy,
+                                onPressed: canSubmit ? _submit : null,
+                              ),
+                              const SizedBox(height: 18),
+                              _FooterPrompt(
+                                prompt: "Don't have an account?",
+                                actionLabel: 'Sign Up',
+                                onPressed: auth.isBusy
+                                    ? null
+                                    : () => _open(AppRoutes.signup),
+                              ),
+                              const SizedBox(height: 4),
+                              Center(
+                                child: TextButton.icon(
+                                  onPressed: auth.isBusy
+                                      ? null
+                                      : () => _open(AppRoutes.riderSignup),
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
                                     ),
-                                    const SizedBox(height: 20),
-                                    _buildEmailField(),
-                                    const SizedBox(height: 14),
-                                    _buildPasswordField(canSubmit),
-                                    const SizedBox(height: 4),
-                                    _buildOptionsRow(auth),
-                                    if (!kIsWeb && !_keepSignedIn) ...[
-                                      const SizedBox(height: 8),
-                                      _buildMobilePersistenceNote(),
-                                    ],
-                                    if (auth.errorMessage != null) ...[
-                                      const SizedBox(height: 16),
-                                      _MessageBanner(
-                                        icon: Icons.error_outline_rounded,
-                                        message: auth.errorMessage!,
-                                        background: AppColors.errorSoft,
-                                        foreground: AppColors.error,
-                                      ),
-                                    ],
-                                    if (auth.isInCooldown) ...[
-                                      const SizedBox(height: 10),
-                                      _MessageBanner(
-                                        icon: Icons.timer_outlined,
-                                        message:
-                                            'Too many failed attempts. Try again in '
-                                            '${auth.cooldownSeconds} s.',
-                                        background: AppColors.warningSoft,
-                                        foreground: AppColors.warningText,
-                                      ),
-                                    ] else if (auth.failedAttempts > 0) ...[
-                                      const SizedBox(height: 10),
-                                      Text(
-                                        '${auth.attemptsLeft} '
-                                        '${auth.attemptsLeft == 1 ? 'attempt' : 'attempts'} left.',
-                                        style: GoogleFonts.inter(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w500,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ],
-                                    const SizedBox(height: 22),
-                                    GradientButton(
-                                      label: 'Log In',
-                                      isLoading: auth.isBusy,
-                                      onPressed: canSubmit ? _submit : null,
-                                    ),
-                                    const SizedBox(height: 18),
-                                    _FooterPrompt(
-                                      prompt: "Don't have an account?",
-                                      actionLabel: 'Sign Up',
-                                      onPressed: auth.isBusy
-                                          ? null
-                                          : () => _open(AppRoutes.signup),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Center(
-                                      child: TextButton.icon(
-                                        onPressed: auth.isBusy
-                                            ? null
-                                            : () =>
-                                                  _open(AppRoutes.riderSignup),
-                                        style: TextButton.styleFrom(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 10,
-                                            vertical: 6,
-                                          ),
-                                          minimumSize: const Size(0, 36),
-                                          tapTargetSize:
-                                              MaterialTapTargetSize.shrinkWrap,
-                                        ),
-                                        icon: const Icon(
-                                          Icons.delivery_dining_rounded,
-                                          size: 17,
-                                        ),
-                                        label: const Text(
-                                          'Want to deliver with us? Apply as a rider',
-                                        ),
-                                      ),
-                                    ),
-                                  ],
+                                    minimumSize: const Size(0, 36),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.delivery_dining_rounded,
+                                    size: 17,
+                                  ),
+                                  label: const Text(
+                                    'Want to deliver with us? Apply as a rider',
+                                  ),
                                 ),
                               ),
                             ],
@@ -299,7 +294,22 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Widget _buildMobilePersistenceNote() {
+  Widget _buildNativeOptionsRow(AuthProvider auth) {
+    return Align(
+      alignment: Alignment.centerRight,
+      child: TextButton(
+        onPressed: auth.isBusy ? null : () => _open(AppRoutes.recoverPassword),
+        style: TextButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          minimumSize: const Size(0, 36),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        child: const Text('Forgot Password?'),
+      ),
+    );
+  }
+
+  Widget _buildWebPersistenceNote() {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -314,7 +324,7 @@ class _LoginScreenState extends State<LoginScreen> {
         const SizedBox(width: 6),
         Expanded(
           child: Text(
-            'On this device you will stay signed in until you log out.',
+            'You will be signed out when you close this browser tab.',
             style: GoogleFonts.inter(
               fontSize: 12,
               height: 1.4,
@@ -371,112 +381,18 @@ class _HeroHeader extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              _HeroIllustration(size: illustrationSize),
+              Image.asset(
+                'assets/branding/logo.png',
+                width: illustrationSize,
+                height: illustrationSize,
+                fit: BoxFit.contain,
+                filterQuality: FilterQuality.high,
+                semanticLabel: 'Grocery Store logo',
+              ),
             ],
           );
         },
       ),
-    );
-  }
-}
-
-class _HeroIllustration extends StatelessWidget {
-  const _HeroIllustration({required this.size});
-
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: Image.asset(
-        'assets/images/grocery_hero.png',
-        fit: BoxFit.contain,
-        errorBuilder: (_, _, _) => _HeroPlaceholder(size: size),
-      ),
-    );
-  }
-}
-
-class _HeroPlaceholder extends StatelessWidget {
-  const _HeroPlaceholder({required this.size});
-
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = size;
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        Container(
-          width: s * 0.88,
-          height: s * 0.88,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                Colors.white.withValues(alpha: 0.24),
-                Colors.white.withValues(alpha: 0.06),
-              ],
-            ),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.28),
-              width: 1.2,
-            ),
-          ),
-          child: Icon(
-            Icons.shopping_basket_rounded,
-            color: Colors.white,
-            size: s * 0.44,
-          ),
-        ),
-        Positioned(
-          top: s * 0.02,
-          right: s * 0.04,
-          child: Icon(
-            Icons.auto_awesome,
-            color: AppColors.limeBright,
-            size: s * 0.16,
-          ),
-        ),
-        Positioned(
-          bottom: s * 0.10,
-          left: 0,
-          child: Icon(
-            Icons.auto_awesome,
-            color: AppColors.limeBright.withValues(alpha: 0.85),
-            size: s * 0.11,
-          ),
-        ),
-        Positioned(
-          bottom: s * 0.16,
-          right: 0,
-          child: Container(
-            width: s * 0.25,
-            height: s * 0.25,
-            decoration: BoxDecoration(
-              color: AppColors.limeBright,
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.18),
-                  blurRadius: 8,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-            ),
-            child: Icon(
-              Icons.eco_rounded,
-              size: s * 0.15,
-              color: AppColors.forestDark,
-            ),
-          ),
-        ),
-      ],
     );
   }
 }
@@ -502,9 +418,7 @@ class _KeepSignedInCheckbox extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOut,
+              Container(
                 width: 22,
                 height: 22,
                 decoration: BoxDecoration(
@@ -515,15 +429,13 @@ class _KeepSignedInCheckbox extends StatelessWidget {
                     width: 1.6,
                   ),
                 ),
-                child: AnimatedScale(
-                  duration: const Duration(milliseconds: 180),
-                  scale: value ? 1 : 0,
-                  child: const Icon(
-                    Icons.check_rounded,
-                    size: 16,
-                    color: Colors.white,
-                  ),
-                ),
+                child: value
+                    ? const Icon(
+                        Icons.check_rounded,
+                        size: 16,
+                        color: Colors.white,
+                      )
+                    : null,
               ),
               const SizedBox(width: 8),
               Text(

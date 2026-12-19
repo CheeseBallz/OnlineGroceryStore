@@ -13,9 +13,11 @@ void main() {
     service = FirestoreOrderService(firestore);
   });
 
-  Order buildOrder({String paymentMethod = 'cod'}) {
+  const trackingId = 'TRK123456789012';
+
+  Order buildOrder({String paymentMethod = 'cod', String uid = 'user-1'}) {
     return Order(
-      uid: 'user-1',
+      uid: uid,
       items: const [
         OrderItem(
           name: 'apple',
@@ -32,7 +34,7 @@ void main() {
       deliveryAddress: 'House 1, Street 2',
       billingAddress: 'House 1, Street 2',
       distanceKm: 4.5,
-      trackingId: 'TRK1234',
+      trackingId: trackingId,
       customerName: 'Test Customer',
       customerPhone: '03001234567',
       deliveryLat: 33.71,
@@ -60,10 +62,12 @@ void main() {
     expect(snapshot.docs, hasLength(1));
 
     final data = snapshot.docs.single.data();
+    expect(snapshot.docs.single.id, trackingId);
     expect(data['uid'], 'user-1');
     expect(data['status'], OrderStatuses.pending);
-    expect(data['trackingId'], 'TRK1234');
+    expect(data['trackingId'], trackingId);
     expect(data['paymentMethod'], 'cod');
+    expect(data['paymentStatus'], PaymentStatuses.pending);
     expect(data['deliveryAddress'], 'House 1, Street 2');
     expect(data['billingAddress'], 'House 1, Street 2');
     expect(data['distanceKm'], 4.5);
@@ -85,6 +89,26 @@ void main() {
     expect(item['unit'], 'kg');
     expect(item['unitPrice'], 200.0);
     expect(item['lineTotal'], 400.0);
+
+    final pool = await firestore.collection('orderPool').doc(trackingId).get();
+    expect(pool.exists, isTrue);
+    final poolData = pool.data()!;
+    expect(poolData.keys.toSet(), {
+      'trackingId',
+      'status',
+      'deliveryFee',
+      'total',
+      'distanceKm',
+      'lineCount',
+      'createdAt',
+      'updatedAt',
+    });
+    expect(poolData['trackingId'], trackingId);
+    expect(poolData['status'], OrderStatuses.pending);
+    expect(poolData['deliveryFee'], 200.0);
+    expect(poolData['total'], 600.0);
+    expect(poolData['distanceKm'], 4.5);
+    expect(poolData['lineCount'], 1);
   });
 
   test('stores card only as the payment method, never card details', () async {
@@ -94,11 +118,64 @@ void main() {
     final data = snapshot.docs.single.data();
 
     expect(data['paymentMethod'], 'card');
+    expect(data['paymentStatus'], PaymentStatuses.simulatedPaid);
     final keys = data.keys.map((key) => key.toLowerCase());
     expect(keys.any((key) => key.contains('card')), isFalse);
     expect(keys.any((key) => key.contains('pin')), isFalse);
     expect(keys.any((key) => key.contains('cvv')), isFalse);
   });
+
+  test('repeating the same placement is idempotent', () async {
+    await service.placeOrder(order: buildOrder());
+    final first = await firestore.collection('orders').doc(trackingId).get();
+
+    await service.placeOrder(order: buildOrder());
+
+    final orders = await firestore.collection('orders').get();
+    expect(orders.docs, hasLength(1));
+    final second = await firestore.collection('orders').doc(trackingId).get();
+    expect(second.data()!['createdAt'], first.data()!['createdAt']);
+    expect(second.data()!['total'], 600.0);
+
+    await expectLater(
+      service.placeOrder(order: buildOrder(uid: 'user-2')),
+      throwsA(isA<OrderFailure>()),
+    );
+    final unchanged = await firestore
+        .collection('orders')
+        .doc(trackingId)
+        .get();
+    expect(unchanged.data()!['uid'], 'user-1');
+  });
+
+  test(
+    'available orders stream exposes only sanitized pool summaries',
+    () async {
+      await service.placeOrder(order: buildOrder());
+
+      final available = await service.watchAvailableOrders().first;
+      expect(available, hasLength(1));
+      final summary = available.single;
+      expect(summary.isSummary, isTrue);
+      expect(summary.trackingId, trackingId);
+      expect(summary.status, OrderStatuses.pending);
+      expect(summary.total, 600.0);
+      expect(summary.deliveryFee, 200.0);
+      expect(summary.subtotal, 400.0);
+      expect(summary.customerName, isEmpty);
+      expect(summary.customerPhone, isEmpty);
+      expect(summary.deliveryAddress, isEmpty);
+      expect(summary.billingAddress, isEmpty);
+      expect(summary.items, isEmpty);
+
+      await service.claimOrder(
+        orderId: trackingId,
+        riderId: 'rider-1',
+        riderName: 'Rider One',
+      );
+      expect(await service.watchAvailableOrders().first, isEmpty);
+    },
+  );
 
   test(
     'first rider claims atomically and a second claim is rejected',
@@ -162,6 +239,15 @@ void main() {
     expect(attempt['reason'], 'Customer unavailable');
     expect(attempt['at'], isA<Timestamp>());
 
+    final republishedPool = await firestore
+        .collection('orderPool')
+        .doc(orderId)
+        .get();
+    expect(republishedPool.exists, isTrue);
+    expect(republishedPool.data()!['trackingId'], orderId);
+    expect(republishedPool.data()!['status'], OrderStatuses.pending);
+    expect(republishedPool.data()!.containsKey('deliveryAttempts'), isFalse);
+
     await service.claimOrder(
       orderId: orderId,
       riderId: 'rider-1',
@@ -171,7 +257,57 @@ void main() {
     expect(data['status'], OrderStatuses.assigned);
     expect(data['riderId'], 'rider-1');
     expect(data['riderName'], 'Rider One');
+    expect(
+      (await firestore.collection('orderPool').doc(orderId).get()).exists,
+      isFalse,
+    );
   });
+
+  test(
+    'orders stop accepting claims after the maximum return attempts',
+    () async {
+      final orderId = await placeTestOrder();
+
+      for (var i = 0; i < FirestoreOrderService.maxDeliveryAttempts; i++) {
+        await service.claimOrder(
+          orderId: orderId,
+          riderId: 'rider-1',
+          riderName: 'Rider One',
+        );
+        await service.returnOrder(
+          orderId: orderId,
+          riderId: 'rider-1',
+          riderName: 'Rider One',
+          reason: 'Attempt ${i + 1}',
+        );
+      }
+
+      final data = await orderData(orderId);
+      expect(data['status'], OrderStatuses.pending);
+      expect(
+        data['deliveryAttempts'],
+        hasLength(FirestoreOrderService.maxDeliveryAttempts),
+      );
+      expect(
+        (await firestore.collection('orderPool').doc(orderId).get()).exists,
+        isFalse,
+      );
+      await expectLater(
+        service.claimOrder(
+          orderId: orderId,
+          riderId: 'rider-2',
+          riderName: 'Rider Two',
+        ),
+        throwsA(
+          isA<OrderFailure>().having(
+            (failure) => failure.message,
+            'message',
+            contains('maximum number of delivery attempts'),
+          ),
+        ),
+      );
+    },
+  );
 
   test('another rider can also accept a returned order', () async {
     final orderId = await placeTestOrder();
@@ -242,15 +378,30 @@ void main() {
     expect(data['status'], OrderStatuses.assigned);
     expect(data['riderId'], 'rider-1');
 
+    expect(
+      (await firestore.collection('orderPool').doc(orderId).get()).exists,
+      isFalse,
+    );
+
     await service.adminUnassignOrder(orderId);
     data = await orderData(orderId);
     expect(data['status'], OrderStatuses.pending);
     expect(data['riderId'], isNull);
     expect(data['riderName'], isNull);
+    final unassignedPool = await firestore
+        .collection('orderPool')
+        .doc(orderId)
+        .get();
+    expect(unassignedPool.exists, isTrue);
+    expect(unassignedPool.data()!['status'], OrderStatuses.pending);
 
     await service.adminCancelOrder(orderId);
     data = await orderData(orderId);
     expect(data['status'], OrderStatuses.cancelled);
     expect(data['cancelledAt'], isA<Timestamp>());
+    expect(
+      (await firestore.collection('orderPool').doc(orderId).get()).exists,
+      isFalse,
+    );
   });
 }

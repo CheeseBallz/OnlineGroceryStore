@@ -1,14 +1,19 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:onlinegrocerystore/data/catalog.dart';
 import 'package:onlinegrocerystore/models/cart_item.dart';
 import 'package:onlinegrocerystore/models/product.dart';
 import 'package:onlinegrocerystore/services/pricing_service.dart';
+
+import 'fixtures/products.dart';
 
 void main() {
   final pricing = PricingService();
 
   Product productNamed(String name) {
-    return catalog.firstWhere((product) => product.name == name);
+    return switch (name) {
+      'apple' => testApple,
+      'milk' => testMilk,
+      _ => throw ArgumentError.value(name, 'name'),
+    };
   }
 
   group('PricingService', () {

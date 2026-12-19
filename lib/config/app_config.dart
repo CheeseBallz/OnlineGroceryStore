@@ -12,5 +12,9 @@ class AppConfig {
 
   static const String orsApiKey = String.fromEnvironment('ORS_API_KEY');
 
+  /// Deliveries beyond this road distance are rejected in the app, route
+  /// services and Firestore order rules.
+  static const double maxDeliveryRadiusKm = 20;
+
   static bool get hasOrsApiKey => orsApiKey.trim().isNotEmpty;
 }

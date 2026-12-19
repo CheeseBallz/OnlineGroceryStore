@@ -8,9 +8,12 @@ import '../../theme/app_colors.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/app_card.dart';
 import '../../widgets/gradient_app_bar.dart';
+import '../../widgets/pill_segmented_control.dart';
 import '../../widgets/skeletons.dart';
 import '../../widgets/state_views.dart';
 import 'admin_complaint_detail.dart';
+
+enum _ComplaintFilter { all, unresolved, resolved }
 
 class AdminComplaintsScreen extends StatefulWidget {
   const AdminComplaintsScreen({super.key});
@@ -21,7 +24,7 @@ class AdminComplaintsScreen extends StatefulWidget {
 
 class _AdminComplaintsScreenState extends State<AdminComplaintsScreen> {
   late final Stream<List<Complaint>> _complaintsStream;
-  bool _unresolvedOnly = true;
+  _ComplaintFilter _filter = _ComplaintFilter.unresolved;
 
   @override
   void initState() {
@@ -38,6 +41,32 @@ class _AdminComplaintsScreenState extends State<AdminComplaintsScreen> {
     );
   }
 
+  /// Legacy complaints without a stored ticket code still need a number that
+  /// does not change when the admin switches between complaint filters.
+  Map<String, int> _legacyNumbers(List<Complaint> all) {
+    final legacy =
+        all.where((complaint) => complaint.ticketCode.trim().isEmpty).toList()
+          ..sort((a, b) {
+            final aDate = a.createdAt;
+            final bDate = b.createdAt;
+            if (aDate == null && bDate == null) {
+              return a.id.compareTo(b.id);
+            }
+            if (aDate == null) {
+              return 1;
+            }
+            if (bDate == null) {
+              return -1;
+            }
+            final byDate = aDate.compareTo(bDate);
+            return byDate != 0 ? byDate : a.id.compareTo(b.id);
+          });
+    return {
+      for (var index = 0; index < legacy.length; index++)
+        legacy[index].id: index + 1,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
@@ -46,209 +75,226 @@ class _AdminComplaintsScreenState extends State<AdminComplaintsScreen> {
       appBar: const GradientAppBar(title: 'Complaints'),
       body: SafeArea(
         top: false,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: AppCard(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                child: SwitchListTile(
-                  title: Text(
-                    'Unresolved only',
-                    style: textTheme.titleSmall?.copyWith(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.charcoal,
-                    ),
+        child: StreamBuilder<List<Complaint>>(
+          stream: _complaintsStream,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const ListSkeleton(itemCount: 4, itemHeight: 126);
+            }
+            if (snapshot.hasError) {
+              return const AppErrorState(
+                message: 'Could not load complaints. Check your connection.',
+              );
+            }
+            final all = snapshot.data ?? const <Complaint>[];
+            final unresolved = all
+                .where((complaint) => !complaint.resolved)
+                .toList(growable: false);
+            final resolved = all
+                .where((complaint) => complaint.resolved)
+                .toList(growable: false);
+            final complaints = switch (_filter) {
+              _ComplaintFilter.all => all,
+              _ComplaintFilter.unresolved => unresolved,
+              _ComplaintFilter.resolved => resolved,
+            };
+            final legacyNumbers = _legacyNumbers(all);
+
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  child: PillSegmentedControl<_ComplaintFilter>(
+                    segments: [
+                      PillSegment(
+                        value: _ComplaintFilter.all,
+                        label: 'All (${all.length})',
+                      ),
+                      PillSegment(
+                        value: _ComplaintFilter.unresolved,
+                        label: 'Unresolved (${unresolved.length})',
+                      ),
+                      PillSegment(
+                        value: _ComplaintFilter.resolved,
+                        label: 'Resolved (${resolved.length})',
+                      ),
+                    ],
+                    selected: _filter,
+                    onChanged: (value) {
+                      setState(() {
+                        _filter = value;
+                      });
+                    },
+                    height: 46,
+                    padding: const EdgeInsets.all(4),
                   ),
-                  secondary: Container(
-                    width: 36,
-                    height: 36,
-                    decoration: const BoxDecoration(
-                      color: AppColors.mint,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.filter_alt_outlined,
-                      size: 18,
-                      color: AppColors.forest,
-                    ),
-                  ),
-                  value: _unresolvedOnly,
-                  activeThumbColor: AppColors.leaf,
-                  activeTrackColor: AppColors.mint,
-                  onChanged: (value) {
-                    setState(() {
-                      _unresolvedOnly = value;
-                    });
-                  },
                 ),
-              ),
-            ),
-            Expanded(
-              child: StreamBuilder<List<Complaint>>(
-                stream: _complaintsStream,
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting) {
-                    return const ListSkeleton(itemCount: 4, itemHeight: 126);
-                  }
-                  if (snapshot.hasError) {
-                    return const AppErrorState(
-                      message:
-                          'Could not load complaints. Check your connection.',
-                    );
-                  }
-                  final all = snapshot.data ?? const <Complaint>[];
-                  final complaints = _unresolvedOnly
-                      ? all.where((complaint) => !complaint.resolved).toList()
-                      : all;
-                  if (complaints.isEmpty) {
-                    return AppEmptyState(
-                      icon: Icons.support_agent_rounded,
-                      title: _unresolvedOnly
-                          ? 'No unresolved complaints.'
-                          : 'No complaints yet.',
-                    );
-                  }
-                  return ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-                    itemCount: complaints.length,
-                    itemBuilder: (context, index) {
-                      final complaint = complaints[index];
-                      final number = index + 1;
-                      return AppCard(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        padding: const EdgeInsets.all(14),
-                        onTap: () => _openComplaint(complaint, number),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Container(
-                              width: 38,
-                              height: 38,
-                              decoration: BoxDecoration(
-                                color: complaint.resolved
-                                    ? AppColors.successSoft
-                                    : AppColors.warningSoft,
-                                shape: BoxShape.circle,
-                              ),
-                              child: Icon(
-                                complaint.resolved
-                                    ? Icons.check_circle_outline_rounded
-                                    : Icons.report_outlined,
-                                size: 19,
-                                color: complaint.resolved
-                                    ? AppColors.success
-                                    : AppColors.warningText,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
+                Expanded(
+                  child: complaints.isEmpty
+                      ? AppEmptyState(
+                          icon: Icons.support_agent_rounded,
+                          title: switch (_filter) {
+                            _ComplaintFilter.unresolved =>
+                              'No unresolved complaints.',
+                            _ComplaintFilter.resolved =>
+                              'No resolved complaints yet.',
+                            _ComplaintFilter.all => 'No complaints yet.',
+                          },
+                          message: switch (_filter) {
+                            _ComplaintFilter.unresolved =>
+                              'New customer complaints will appear here.',
+                            _ComplaintFilter.resolved =>
+                              'Resolved tickets will be kept here.',
+                            _ComplaintFilter.all =>
+                              'Customer complaints will appear here.',
+                          },
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+                          itemCount: complaints.length,
+                          itemBuilder: (context, index) {
+                            final complaint = complaints[index];
+                            final number = legacyNumbers[complaint.id] ?? 0;
+                            final code = complaint.displayCode(number);
+                            return AppCard(
+                              margin: const EdgeInsets.only(bottom: 10),
+                              padding: const EdgeInsets.all(14),
+                              onTap: () => _openComplaint(complaint, number),
+                              child: Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Row(
-                                    children: [
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 9,
-                                          vertical: 4,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: AppColors.mint,
-                                          borderRadius: BorderRadius.circular(
-                                            12,
-                                          ),
-                                        ),
-                                        child: Text(
-                                          '#$number',
-                                          style: GoogleFonts.poppins(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w700,
-                                            color: AppColors.forest,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 9,
-                                          vertical: 4,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: complaint.resolved
-                                              ? AppColors.successSoft
-                                              : AppColors.warningSoft,
-                                          borderRadius: BorderRadius.circular(
-                                            12,
-                                          ),
-                                        ),
-                                        child: Text(
-                                          complaint.resolved
-                                              ? 'Resolved'
-                                              : 'Unresolved',
-                                          style: GoogleFonts.inter(
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: complaint.resolved
-                                                ? AppColors.success
-                                                : AppColors.warningText,
-                                          ),
-                                        ),
-                                      ),
-                                      const Spacer(),
-                                      const Icon(
-                                        Icons.chevron_right_rounded,
-                                        size: 20,
-                                        color: AppColors.textHint,
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    complaint.text,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: textTheme.bodyMedium?.copyWith(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w500,
-                                      color: AppColors.charcoal,
-                                      height: 1.4,
+                                  Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: BoxDecoration(
+                                      color: complaint.resolved
+                                          ? AppColors.successSoft
+                                          : AppColors.warningSoft,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Icon(
+                                      complaint.resolved
+                                          ? Icons.check_circle_outline_rounded
+                                          : Icons.report_outlined,
+                                      size: 19,
+                                      color: complaint.resolved
+                                          ? AppColors.success
+                                          : AppColors.warningText,
                                     ),
                                   ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    'Customer: ${complaint.uid}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: textTheme.bodySmall?.copyWith(
-                                      fontSize: 11.5,
-                                      color: AppColors.textSecondary,
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 9,
+                                                    vertical: 4,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: AppColors.mint,
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                              ),
+                                              child: Text(
+                                                code,
+                                                style: GoogleFonts.poppins(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: AppColors.forest,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 9,
+                                                    vertical: 4,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: complaint.resolved
+                                                    ? AppColors.successSoft
+                                                    : AppColors.warningSoft,
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                              ),
+                                              child: Text(
+                                                complaint.resolved
+                                                    ? 'Resolved'
+                                                    : 'Unresolved',
+                                                style: GoogleFonts.inter(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: complaint.resolved
+                                                      ? AppColors.success
+                                                      : AppColors.warningText,
+                                                ),
+                                              ),
+                                            ),
+                                            const Spacer(),
+                                            const Icon(
+                                              Icons.chevron_right_rounded,
+                                              size: 20,
+                                              color: AppColors.textHint,
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 8),
+                                        Text(
+                                          complaint.text,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: textTheme.bodyMedium?.copyWith(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w500,
+                                            color: AppColors.charcoal,
+                                            height: 1.4,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          'Customer: ${complaint.uid}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: textTheme.bodySmall?.copyWith(
+                                            fontSize: 11.5,
+                                            color: AppColors.textSecondary,
+                                          ),
+                                        ),
+                                        if (complaint.createdAt != null)
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              top: 2,
+                                            ),
+                                            child: Text(
+                                              formatDateTime(
+                                                complaint.createdAt!,
+                                              ),
+                                              style: textTheme.bodySmall
+                                                  ?.copyWith(
+                                                    fontSize: 11.5,
+                                                    color: AppColors.textHint,
+                                                  ),
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ),
-                                  if (complaint.createdAt != null)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 2),
-                                      child: Text(
-                                        formatDateTime(complaint.createdAt!),
-                                        style: textTheme.bodySmall?.copyWith(
-                                          fontSize: 11.5,
-                                          color: AppColors.textHint,
-                                        ),
-                                      ),
-                                    ),
                                 ],
                               ),
-                            ),
-                          ],
+                            );
+                          },
                         ),
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
+                ),
+              ],
+            );
+          },
         ),
       ),
     );

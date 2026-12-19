@@ -40,10 +40,11 @@ void main() {
       expect(Validators.phone('0300-123 4567'), isNull);
     });
 
-    test('rejects shorter or longer numbers', () {
+    test('rejects shorter, longer or non-03 numbers', () {
       expect(Validators.phone('0300123456'), contains('11 digits'));
       expect(Validators.phone('030012345678'), contains('11 digits'));
       expect(Validators.phone('+923001234567'), contains('11 digits'));
+      expect(Validators.phone('04001234567'), contains('starting with 03'));
     });
 
     test('rejects an empty number', () {
@@ -128,11 +129,46 @@ void main() {
   });
 
   group('complaint', () {
-    test('rejects empty text and accepts 1 to 100 characters', () {
+    test('accepts 1 to 500 characters and rejects longer text', () {
       expect(Validators.complaint(''), isNotNull);
       expect(Validators.complaint('Where is my order?'), isNull);
-      expect(Validators.complaint('a' * 100), isNull);
-      expect(Validators.complaint('a' * 101), isNotNull);
+      expect(Validators.complaint('a' * 500), isNull);
+      expect(Validators.complaint('a' * 501), contains('500'));
+    });
+  });
+
+  group('profile fields and limits', () {
+    test('name requires 2 to 100 characters', () {
+      expect(Validators.name(''), contains('required'));
+      expect(Validators.name('A'), contains('2'));
+      expect(Validators.name('Al'), isNull);
+      expect(Validators.name('a' * 100), isNull);
+      expect(Validators.name('a' * 101), contains('100'));
+    });
+
+    test('username is required and capped at 50 characters', () {
+      expect(Validators.username(''), contains('required'));
+      expect(Validators.username('a' * 50), isNull);
+      expect(Validators.username('a' * 51), contains('50'));
+    });
+
+    test('email is capped at 254 characters', () {
+      final prefix = 'a' * (254 - '@example.com'.length);
+      expect(Validators.email('$prefix@example.com'), isNull);
+      expect(Validators.email('a$prefix@example.com'), contains('254'));
+    });
+
+    test('address, reason, license and vehicle limits are enforced', () {
+      expect(Validators.address('a' * 300), isNull);
+      expect(Validators.address('a' * 301), contains('300'));
+      expect(Validators.returnReason('a' * 300), isNull);
+      expect(Validators.returnReason('a' * 301), contains('300'));
+      expect(Validators.licenseNumber('L' * 50), isNull);
+      expect(Validators.licenseNumber('L' * 51), contains('50'));
+      expect(Validators.vehicleNumber('V' * 50), isNull);
+      expect(Validators.vehicleNumber('V' * 51), contains('50'));
+      expect(Validators.cnic('12345-1234567-1'), isNull);
+      expect(Validators.cnic('12345'), contains('13 digits'));
     });
   });
 }

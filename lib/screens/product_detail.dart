@@ -205,25 +205,15 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                   width: 1.5,
                                 ),
                               ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    style.emoji,
-                                    style: const TextStyle(fontSize: 14),
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Text(
-                                    product.category.trim().isEmpty
-                                        ? 'Other'
-                                        : product.category.trim(),
-                                    style: GoogleFonts.poppins(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: style.foreground,
-                                    ),
-                                  ),
-                                ],
+                              child: Text(
+                                product.category.trim().isEmpty
+                                    ? 'Other'
+                                    : product.category.trim(),
+                                style: GoogleFonts.poppins(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: style.foreground,
+                                ),
                               ),
                             ),
                           ],

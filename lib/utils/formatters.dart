@@ -19,6 +19,23 @@ String formatQuantity(double value) {
 
 String formatDistance(double value) => '${formatQuantity(value)} km';
 
+/// Compact duration for rider statistics, e.g. "24 min" or "1h 10m".
+String formatDurationShort(Duration? value) {
+  if (value == null) {
+    return '—';
+  }
+  final minutes = value.inMinutes;
+  if (minutes < 1) {
+    return '<1 min';
+  }
+  if (minutes < 60) {
+    return '$minutes min';
+  }
+  final hours = minutes ~/ 60;
+  final remainder = minutes % 60;
+  return remainder == 0 ? '${hours}h' : '${hours}h ${remainder}m';
+}
+
 /// Friendly date and time, e.g. "17 Dec, 4:05 PM".
 String formatDateTime(DateTime value) {
   const months = [

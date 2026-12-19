@@ -63,7 +63,10 @@ class NotificationService extends ChangeNotifier {
   final FlutterLocalNotificationsPlugin _localNotifications;
 
   StreamSubscription<RemoteMessage>? _foregroundSubscription;
+  StreamSubscription<RemoteMessage>? _openedSubscription;
   StreamSubscription<String>? _tokenRefreshSubscription;
+  final StreamController<String> _orderOpenController =
+      StreamController<String>.broadcast();
 
   bool _initialized = false;
   bool _localReady = false;
@@ -72,12 +75,29 @@ class NotificationService extends ChangeNotifier {
   String? _activeUid;
   String? _registeredUid;
   String? _registeredToken;
+  String? _pendingOrderId;
 
   /// Last known permission state. Listeners are notified when it changes.
   NotificationPermissionState get permission => _permission;
 
   /// The FCM token currently stored under the active customer, if any.
   String? get registeredToken => _registeredToken;
+
+  /// True when permission is granted and a token was stored for this device.
+  bool get hasRegisteredToken => _registeredToken != null;
+
+  /// Fired when the user taps an order notification (foreground local
+  /// notification or background/terminated FCM notification).
+  Stream<String> get orderOpenRequests => _orderOpenController.stream;
+
+  /// Consumes an order tap received before the app subscribed to the stream.
+  String? takePendingOrderOpen() {
+    final id = _pendingOrderId;
+    _pendingOrderId = null;
+    return id;
+  }
+
+  String get _platformName => defaultTargetPlatform.name.toLowerCase();
 
   /// Sets up local notifications, the foreground FCM listener and token
   /// refresh tracking. Safe to call more than once.
@@ -103,7 +123,9 @@ class NotificationService extends ChangeNotifier {
       );
       await _localNotifications.initialize(
         settings,
-        onDidReceiveNotificationResponse: (_) {},
+        onDidReceiveNotificationResponse: (response) {
+          _handleNotificationTap(response.payload);
+        },
       );
       await _localNotifications
           .resolvePlatformSpecificImplementation<
@@ -119,13 +141,38 @@ class NotificationService extends ChangeNotifier {
       _foregroundSubscription = FirebaseMessaging.onMessage.listen(
         _handleForegroundMessage,
       );
+      _openedSubscription = FirebaseMessaging.onMessageOpenedApp.listen(
+        _handleRemoteOpen,
+      );
       _tokenRefreshSubscription =
           // The FID-based register API is opt-in and not enabled for this app;
           // FCM registration tokens are still the supported delivery target.
           // ignore: deprecated_member_use
           _messaging.onTokenRefresh.listen(_handleTokenRefresh);
+      // Capture the tap that launched the app from a terminated state.
+      // ignore: deprecated_member_use
+      final initialMessage = await _messaging.getInitialMessage();
+      if (initialMessage != null) {
+        _handleRemoteOpen(initialMessage);
+      }
     } catch (_) {
       // Plugin unavailable (for example in widget tests).
+    }
+  }
+
+  void _handleRemoteOpen(RemoteMessage message) {
+    _handleNotificationTap(message.data['orderId']?.toString());
+  }
+
+  void _handleNotificationTap(String? payload) {
+    final orderId = payload?.trim();
+    if (orderId == null || orderId.isEmpty) {
+      return;
+    }
+    if (_orderOpenController.hasListener) {
+      _orderOpenController.add(orderId);
+    } else {
+      _pendingOrderId = orderId;
     }
   }
 
@@ -194,8 +241,7 @@ class NotificationService extends ChangeNotifier {
     final uid = _activeUid;
     final token = _registeredToken;
     _activeUid = null;
-    _registeredUid = null;
-    _registeredToken = null;
+    _setRegistered(null, null);
     if (uid == null) {
       return;
     }
@@ -278,11 +324,10 @@ class NotificationService extends ChangeNotifier {
           .doc(token)
           .set({
             'token': token,
-            'platform': defaultTargetPlatform.name,
+            'platform': _platformName,
             'updatedAt': FieldValue.serverTimestamp(),
           }, SetOptions(merge: true));
-      _registeredUid = uid;
-      _registeredToken = token;
+      _setRegistered(uid, token);
       if (previousToken != null &&
           previousUid != null &&
           (previousUid != uid || previousToken != token)) {
@@ -290,6 +335,15 @@ class NotificationService extends ChangeNotifier {
       }
     } catch (_) {
       // Registration will be retried on the next resume/permission refresh.
+    }
+  }
+
+  void _setRegistered(String? uid, String? token) {
+    final changed = _registeredUid != uid || _registeredToken != token;
+    _registeredUid = uid;
+    _registeredToken = token;
+    if (changed) {
+      notifyListeners();
     }
   }
 
@@ -304,8 +358,7 @@ class NotificationService extends ChangeNotifier {
       // Best effort cleanup only.
     }
     if (_registeredUid == uid) {
-      _registeredUid = null;
-      _registeredToken = null;
+      _setRegistered(null, null);
     }
   }
 
@@ -344,11 +397,10 @@ class NotificationService extends ChangeNotifier {
           .doc(token)
           .set({
             'token': token,
-            'platform': defaultTargetPlatform.name,
+            'platform': _platformName,
             'updatedAt': FieldValue.serverTimestamp(),
           }, SetOptions(merge: true));
-      _registeredUid = uid;
-      _registeredToken = token;
+      _setRegistered(uid, token);
       if (previousToken != null &&
           previousUid != null &&
           (previousUid != uid || previousToken != token)) {
@@ -387,7 +439,9 @@ class NotificationService extends ChangeNotifier {
   @override
   void dispose() {
     _foregroundSubscription?.cancel();
+    _openedSubscription?.cancel();
     _tokenRefreshSubscription?.cancel();
+    _orderOpenController.close();
     super.dispose();
   }
 }

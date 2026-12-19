@@ -9,31 +9,78 @@ import '../../theme/app_colors.dart';
 import '../../widgets/app_card.dart';
 import '../../widgets/gradient_app_bar.dart';
 import '../../widgets/gradient_button.dart';
+import '../../widgets/rider_availability_badge.dart';
 import '../../widgets/skeletons.dart';
 import '../../widgets/state_views.dart';
 
-class AdminRidersScreen extends StatelessWidget {
-  const AdminRidersScreen({super.key});
+class AdminRidersScreen extends StatefulWidget {
+  const AdminRidersScreen({super.key, this.initialTab = 0})
+    : assert(initialTab == 0 || initialTab == 1);
+
+  /// 0 opens Applications; 1 opens Approved riders.
+  final int initialTab;
+
+  @override
+  State<AdminRidersScreen> createState() => _AdminRidersScreenState();
+}
+
+class _AdminRidersScreenState extends State<AdminRidersScreen> {
+  bool _busy = false;
+  late final Stream<List<RiderApplication>> _applicationsStream;
+  late final Stream<List<RiderApplication>> _approvedRidersStream;
+
+  @override
+  void initState() {
+    super.initState();
+    final roleService = context.read<RoleService>();
+    _applicationsStream = roleService.watchApplications();
+    _approvedRidersStream = roleService.watchApprovedRiders();
+  }
 
   Future<void> _approve(
     BuildContext context,
     RiderApplication application,
   ) async {
+    if (_busy) {
+      return;
+    }
     final adminUid = context.read<AuthProvider>().user?.uid;
     if (adminUid == null) {
       return;
     }
+    setState(() {
+      _busy = true;
+    });
     final messenger = ScaffoldMessenger.of(context);
     try {
       await context.read<RoleService>().approveRider(
         application: application,
         adminUid: adminUid,
       );
+      if (!mounted) {
+        return;
+      }
       messenger.showSnackBar(
         SnackBar(content: Text('${application.name} approved as a rider.')),
       );
     } on RoleFailure catch (failure) {
+      if (!mounted) {
+        return;
+      }
       messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not approve this rider.')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+        });
+      }
     }
   }
 
@@ -41,6 +88,9 @@ class AdminRidersScreen extends StatelessWidget {
     BuildContext context,
     RiderApplication application,
   ) async {
+    if (_busy) {
+      return;
+    }
     final adminUid = context.read<AuthProvider>().user?.uid;
     if (adminUid == null) {
       return;
@@ -69,17 +119,39 @@ class AdminRidersScreen extends StatelessWidget {
     if (confirmed != true || !context.mounted) {
       return;
     }
+    setState(() {
+      _busy = true;
+    });
     final messenger = ScaffoldMessenger.of(context);
     try {
       await context.read<RoleService>().rejectRider(
         application: application,
         adminUid: adminUid,
       );
+      if (!mounted) {
+        return;
+      }
       messenger.showSnackBar(
         SnackBar(content: Text('${application.name} rejected.')),
       );
     } on RoleFailure catch (failure) {
+      if (!mounted) {
+        return;
+      }
       messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not reject this application.')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+        });
+      }
     }
   }
 
@@ -88,12 +160,21 @@ class AdminRidersScreen extends StatelessWidget {
     RiderApplication application,
     bool active,
   ) async {
+    if (_busy) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+    });
     final messenger = ScaffoldMessenger.of(context);
     try {
       await context.read<RoleService>().setRiderActive(
         uid: application.uid,
         active: active,
       );
+      if (!mounted) {
+        return;
+      }
       messenger.showSnackBar(
         SnackBar(
           content: Text(
@@ -104,7 +185,23 @@ class AdminRidersScreen extends StatelessWidget {
         ),
       );
     } on RoleFailure catch (failure) {
+      if (!mounted) {
+        return;
+      }
       messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not change this rider\'s status.')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+        });
+      }
     }
   }
 
@@ -112,31 +209,52 @@ class AdminRidersScreen extends StatelessWidget {
     BuildContext context,
     RiderApplication application,
   ) async {
+    if (_busy) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+    });
     final messenger = ScaffoldMessenger.of(context);
     try {
       await context.read<AuthService>().sendPasswordResetEmail(
         application.email,
       );
+      if (!mounted) {
+        return;
+      }
       messenger.showSnackBar(
         SnackBar(
           content: Text('Password reset email sent to ${application.email}.'),
         ),
       );
     } on AuthFailure catch (failure) {
+      if (!mounted) {
+        return;
+      }
       messenger.showSnackBar(SnackBar(content: Text(failure.message)));
     } catch (_) {
+      if (!mounted) {
+        return;
+      }
       messenger.showSnackBar(
         const SnackBar(content: Text('Could not send the reset email.')),
       );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+        });
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final roleService = context.read<RoleService>();
     final textTheme = Theme.of(context).textTheme;
     return DefaultTabController(
       length: 2,
+      initialIndex: widget.initialTab,
       child: Scaffold(
         backgroundColor: AppColors.background,
         appBar: GradientAppBar(
@@ -165,7 +283,7 @@ class AdminRidersScreen extends StatelessWidget {
           child: TabBarView(
             children: [
               StreamBuilder<List<RiderApplication>>(
-                stream: roleService.watchApplications(),
+                stream: _applicationsStream,
                 builder: (context, snapshot) {
                   if (snapshot.connectionState == ConnectionState.waiting) {
                     return const ListSkeleton(itemCount: 4, itemHeight: 112);
@@ -266,8 +384,10 @@ class AdminRidersScreen extends StatelessWidget {
                                     child: SizedBox(
                                       height: 48,
                                       child: OutlinedButton(
-                                        onPressed: () =>
-                                            _reject(context, application),
+                                        onPressed: _busy
+                                            ? null
+                                            : () =>
+                                                  _reject(context, application),
                                         style: OutlinedButton.styleFrom(
                                           foregroundColor: AppColors.error,
                                           side: const BorderSide(
@@ -284,8 +404,11 @@ class AdminRidersScreen extends StatelessWidget {
                                       label: 'Approve',
                                       icon: Icons.check_rounded,
                                       height: 48,
-                                      onPressed: () =>
-                                          _approve(context, application),
+                                      isLoading: _busy,
+                                      onPressed: _busy
+                                          ? null
+                                          : () =>
+                                                _approve(context, application),
                                     ),
                                   ),
                                 ],
@@ -299,7 +422,7 @@ class AdminRidersScreen extends StatelessWidget {
                 },
               ),
               StreamBuilder<List<RiderApplication>>(
-                stream: roleService.watchApprovedRiders(),
+                stream: _approvedRidersStream,
                 builder: (context, snapshot) {
                   if (snapshot.connectionState == ConnectionState.waiting) {
                     return const ListSkeleton(itemCount: 4, itemHeight: 112);
@@ -368,19 +491,32 @@ class AdminRidersScreen extends StatelessWidget {
                                 color: AppColors.charcoal,
                               ),
                             ),
-                            subtitle: Text(
-                              rider.email,
-                              style: textTheme.bodySmall?.copyWith(
-                                fontSize: 12,
-                                color: AppColors.textSecondary,
-                              ),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  rider.email,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    fontSize: 12,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                RiderAvailabilityBadge(
+                                  active: rider.active,
+                                  isOnline: rider.isOnline,
+                                  compact: true,
+                                ),
+                              ],
                             ),
                             trailing: Switch(
                               value: rider.active,
                               activeThumbColor: AppColors.leaf,
                               activeTrackColor: AppColors.mint,
-                              onChanged: (value) =>
-                                  _toggleActive(context, rider, value),
+                              onChanged: _busy
+                                  ? null
+                                  : (value) =>
+                                        _toggleActive(context, rider, value),
                             ),
                             children: [
                               const Divider(height: 18),
@@ -399,8 +535,9 @@ class AdminRidersScreen extends StatelessWidget {
                                 width: double.infinity,
                                 height: 48,
                                 child: OutlinedButton.icon(
-                                  onPressed: () =>
-                                      _resetPassword(context, rider),
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _resetPassword(context, rider),
                                   icon: const Icon(Icons.lock_reset_rounded),
                                   label: const Text(
                                     'Send password reset email',

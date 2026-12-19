@@ -5,9 +5,11 @@ import '../../models/order.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/order_service.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/validators.dart';
 import '../../widgets/gradient_app_bar.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/order_details.dart';
+import '../../widgets/state_views.dart';
 
 class RiderOrderDetailScreen extends StatefulWidget {
   const RiderOrderDetailScreen({
@@ -25,21 +27,28 @@ class RiderOrderDetailScreen extends StatefulWidget {
 
 class _RiderOrderDetailScreenState extends State<RiderOrderDetailScreen> {
   bool _busy = false;
+  late final Stream<Order?> _orderStream = widget.canClaim
+      ? const Stream<Order?>.empty()
+      : context.read<OrderService>().watchOrder(widget.order.id);
 
   Future<void> _claim() async {
+    if (_busy) {
+      return;
+    }
     final auth = context.read<AuthProvider>();
     final uid = auth.user?.uid;
-    String? name;
+    var riderName = '';
     try {
-      name = (await auth.fetchProfile())?.name;
+      final profile = await auth.fetchProfile();
+      riderName = profile?.name.trim() ?? '';
     } catch (_) {
-      name = null;
+      // Never use an invented name: Firestore rules verify riderName against
+      // the rider's users/{uid} profile document.
     }
     if (!mounted) {
       return;
     }
-    final riderName = name;
-    if (uid == null || riderName == null || riderName.isEmpty) {
+    if (uid == null || riderName.isEmpty) {
       _showMessage('Could not read your rider profile.');
       return;
     }
@@ -54,6 +63,9 @@ class _RiderOrderDetailScreenState extends State<RiderOrderDetailScreen> {
   }
 
   Future<void> _deliver() async {
+    if (_busy) {
+      return;
+    }
     final uid = context.read<AuthProvider>().user?.uid;
     if (uid == null) {
       return;
@@ -68,17 +80,27 @@ class _RiderOrderDetailScreenState extends State<RiderOrderDetailScreen> {
   }
 
   Future<void> _unableToDeliver() async {
+    if (_busy) {
+      return;
+    }
     final uid = context.read<AuthProvider>().user?.uid;
     if (uid == null) {
       return;
     }
-    String name = 'Rider';
-    try {
-      name = (await context.read<AuthProvider>().fetchProfile())?.name ?? name;
-    } catch (_) {
-      // Keep the fallback name; the attempt still records the rider ID.
+    String name = (widget.order.riderName ?? '').trim();
+    if (name.isEmpty) {
+      try {
+        final profile = await context.read<AuthProvider>().fetchProfile();
+        name = profile?.name.trim() ?? '';
+      } catch (_) {
+        name = '';
+      }
     }
     if (!mounted) {
+      return;
+    }
+    if (name.isEmpty) {
+      _showMessage('Could not read your rider profile.');
       return;
     }
     final reason = await showDialog<String>(
@@ -96,7 +118,7 @@ class _RiderOrderDetailScreenState extends State<RiderOrderDetailScreen> {
         reason: reason,
       ),
       successMessage:
-          'Order returned to the available list. It can be accepted again.',
+          'Order returned to the available list for another attempt.',
     );
   }
 
@@ -104,6 +126,9 @@ class _RiderOrderDetailScreenState extends State<RiderOrderDetailScreen> {
     Future<void> Function() action, {
     required String successMessage,
   }) async {
+    if (_busy) {
+      return;
+    }
     setState(() {
       _busy = true;
     });
@@ -137,16 +162,56 @@ class _RiderOrderDetailScreenState extends State<RiderOrderDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final order = widget.order;
+    if (widget.canClaim) {
+      return _buildDetail(context, widget.order);
+    }
+    return StreamBuilder<Order?>(
+      stream: _orderStream,
+      initialData: widget.order,
+      builder: (context, snapshot) {
+        if (snapshot.hasError && !snapshot.hasData) {
+          return const Scaffold(
+            backgroundColor: AppColors.background,
+            appBar: GradientAppBar(title: 'Order details'),
+            body: SafeArea(
+              top: false,
+              child: AppErrorState(message: 'Could not load order details.'),
+            ),
+          );
+        }
+        final order = snapshot.data;
+        if (order == null) {
+          return const Scaffold(
+            backgroundColor: AppColors.background,
+            appBar: GradientAppBar(title: 'Order details'),
+            body: SafeArea(
+              top: false,
+              child: AppEmptyState(
+                icon: Icons.receipt_long_outlined,
+                title: 'Order unavailable',
+                message: 'This order is no longer available to your account.',
+              ),
+            ),
+          );
+        }
+        return _buildDetail(context, order);
+      },
+    );
+  }
+
+  Widget _buildDetail(BuildContext context, Order order) {
     final textTheme = Theme.of(context).textTheme;
+    final uid = context.watch<AuthProvider>().user?.uid;
     final isAssigned =
-        order.status == OrderStatuses.assigned && order.riderId != null;
+        order.status == OrderStatuses.assigned &&
+        order.riderId != null &&
+        order.riderId == uid;
     final terminal =
         order.status == OrderStatuses.delivered ||
         order.status == OrderStatuses.cancelled;
 
     Widget? actions;
-    if (widget.canClaim && order.canBeClaimed) {
+    if (widget.canClaim && order.canBeClaimed && order.isSummary) {
       actions = GradientButton(
         label: 'Accept order',
         icon: Icons.check_circle_outline_rounded,
@@ -200,7 +265,7 @@ class _RiderOrderDetailScreenState extends State<RiderOrderDetailScreen> {
         top: false,
         child: OrderDetailsView(
           order: order,
-          showInternal: true,
+          showInternal: !order.isSummary,
           actions: actions,
         ),
       ),
@@ -233,6 +298,12 @@ class _ReturnReasonDialogState extends State<_ReturnReasonDialog> {
       });
       return;
     }
+    if (reason.length > Validators.maxReasonLength) {
+      setState(() {
+        _error = 'Reason cannot exceed ${Validators.maxReasonLength} characters.';
+      });
+      return;
+    }
     Navigator.of(context).pop(reason);
   }
 
@@ -245,15 +316,15 @@ class _ReturnReasonDialogState extends State<_ReturnReasonDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'The order returns to the available list and this attempt is '
-            'logged. You can accept it again if you are assigned later.',
+            'The order returns to the available list and this failed attempt '
+            'is logged. Orders are capped at 5 failed delivery attempts.',
           ),
           const SizedBox(height: 12),
           TextField(
             controller: _controller,
             autofocus: true,
             maxLines: 3,
-            maxLength: 160,
+            maxLength: Validators.maxReasonLength,
             decoration: InputDecoration(
               labelText: 'Reason',
               hintText: 'Customer unavailable, wrong address...',

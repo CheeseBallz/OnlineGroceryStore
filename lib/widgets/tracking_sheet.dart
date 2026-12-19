@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:provider/provider.dart';
 
 import '../models/order.dart';
+import '../services/order_service.dart';
 import '../theme/app_colors.dart';
 import '../utils/formatters.dart';
 import 'app_card.dart';
@@ -21,13 +23,32 @@ Future<void> showOrderTrackingSheet(BuildContext context, Order order) {
   );
 }
 
-class OrderTrackingSheet extends StatelessWidget {
+class OrderTrackingSheet extends StatefulWidget {
   const OrderTrackingSheet({super.key, required this.order});
 
   final Order order;
 
   @override
+  State<OrderTrackingSheet> createState() => _OrderTrackingSheetState();
+}
+
+class _OrderTrackingSheetState extends State<OrderTrackingSheet> {
+  late final Stream<Order?> _orderStream = context
+      .read<OrderService>()
+      .watchOrder(widget.order.id);
+
+  @override
   Widget build(BuildContext context) {
+    return StreamBuilder<Order?>(
+      stream: _orderStream,
+      initialData: widget.order,
+      builder: (context, snapshot) {
+        return _buildSheet(context, snapshot.data ?? widget.order);
+      },
+    );
+  }
+
+  Widget _buildSheet(BuildContext context, Order order) {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final maxHeight = MediaQuery.sizeOf(context).height * 0.9;
     final hasDeliveryPoint = order.deliveryLat != 0 || order.deliveryLng != 0;
@@ -274,6 +295,20 @@ class OrderTrackingSheet extends StatelessWidget {
                           value: formatMoney(order.total),
                           strong: true,
                         ),
+                        const Divider(height: 20),
+                        _BillRow(
+                          label: 'Payment method',
+                          value: order.paymentMethod == 'cod'
+                              ? 'Cash on Delivery'
+                              : 'Card (simulated)',
+                        ),
+                        const SizedBox(height: 6),
+                        _BillRow(
+                          label: 'Payment status',
+                          value: PaymentStatuses.label(
+                            order.effectivePaymentStatus,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -325,19 +360,23 @@ class _BillRow extends StatelessWidget {
                   ),
           ),
         ),
-        Text(
-          value,
-          style: strong
-              ? GoogleFonts.poppins(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.forestDark,
-                )
-              : GoogleFonts.inter(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.charcoal,
-                ),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.right,
+            style: strong
+                ? GoogleFonts.poppins(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.forestDark,
+                  )
+                : GoogleFonts.inter(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.charcoal,
+                  ),
+          ),
         ),
       ],
     );

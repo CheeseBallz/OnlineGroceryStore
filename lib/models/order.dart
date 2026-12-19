@@ -10,6 +10,32 @@ class OrderStatuses {
   static const String cancelled = 'cancelled';
 }
 
+/// Payment state stored with an order.
+///
+/// `pending` means cash is still due on delivery. `simulated_paid` records that
+/// the in-app card flow completed locally; no real payment is ever charged.
+class PaymentStatuses {
+  PaymentStatuses._();
+
+  static const String pending = 'pending';
+  static const String simulatedPaid = 'simulated_paid';
+
+  static String forMethod(String method) {
+    return method == 'card' ? simulatedPaid : pending;
+  }
+
+  static String label(String? status) {
+    switch (status) {
+      case simulatedPaid:
+        return 'Card simulation completed (no real charge)';
+      case pending:
+        return 'Payment due on delivery';
+      default:
+        return 'Payment status unavailable';
+    }
+  }
+}
+
 /// One item snapshot inside a saved order.
 class OrderItem {
   const OrderItem({
@@ -46,14 +72,20 @@ class OrderItem {
 
   factory OrderItem.fromMap(Map<String, dynamic> map) {
     return OrderItem(
-      name: map['name'] as String? ?? '',
-      qty: (map['qty'] as num?)?.toDouble() ?? 0,
-      unit: map['unit'] as String? ?? '',
-      unitPrice: (map['unitPrice'] as num?)?.toDouble() ?? 0,
-      lineTotal: (map['lineTotal'] as num?)?.toDouble() ?? 0,
-      productId: map['productId'] as String? ?? '',
-      weightKg: (map['weightKg'] as num?)?.toDouble() ?? 0,
+      name: _string(map['name']),
+      qty: _double(map['qty']),
+      unit: _string(map['unit']),
+      unitPrice: _double(map['unitPrice']),
+      lineTotal: _double(map['lineTotal']),
+      productId: _string(map['productId']),
+      weightKg: _double(map['weightKg']),
     );
+  }
+
+  static String _string(dynamic value) => value is String ? value : '';
+
+  static double _double(dynamic value) {
+    return value is num && value.isFinite ? value.toDouble() : 0;
   }
 }
 
@@ -81,20 +113,33 @@ class DeliveryAttempt {
   }
 
   factory DeliveryAttempt.fromMap(Map<String, dynamic> map) {
-    final at = map['at'];
     return DeliveryAttempt(
-      riderId: map['riderId'] as String? ?? '',
-      riderName: map['riderName'] as String? ?? '',
-      reason: map['reason'] as String? ?? '',
-      at: at is Timestamp ? at.toDate() : null,
+      riderId: _string(map['riderId']),
+      riderName: _string(map['riderName']),
+      reason: _string(map['reason']),
+      at: _date(map['at']),
     );
+  }
+
+  static String _string(dynamic value) => value is String ? value : '';
+
+  static DateTime? _date(dynamic value) {
+    if (value is Timestamp) {
+      return value.toDate();
+    }
+    if (value is DateTime) {
+      return value;
+    }
+    return null;
   }
 }
 
-/// A saved order document at `orders/{autoId}`.
+/// A saved order document at `orders/{trackingId}`.
 ///
 /// `createdAt` is deliberately not part of [toMap]; the service adds
 /// `FieldValue.serverTimestamp()` so the timestamp comes from the server.
+/// [isSummary] marks the sanitized, pre-claim rider-pool projection created by
+/// [Order.fromPoolMap]; it intentionally contains no customer PII or items.
 class Order {
   const Order({
     required this.uid,
@@ -123,6 +168,8 @@ class Order {
     this.deliveredAt,
     this.cancelledAt,
     this.createdAt,
+    this.paymentStatus,
+    this.isSummary = false,
   });
 
   final String id;
@@ -134,6 +181,9 @@ class Order {
 
   /// Either `cod` or `card`. No card details are ever stored.
   final String paymentMethod;
+
+  /// Stored payment state; defaults from [paymentMethod] when omitted.
+  final String? paymentStatus;
 
   final String deliveryAddress;
   final String billingAddress;
@@ -165,6 +215,13 @@ class Order {
   final DateTime? cancelledAt;
   final DateTime? createdAt;
 
+  /// True for the redacted `orderPool` projection shown before a rider claims
+  /// an order. Full details are loaded only after assignment.
+  final bool isSummary;
+
+  String get effectivePaymentStatus =>
+      paymentStatus ?? PaymentStatuses.forMethod(paymentMethod);
+
   bool get canBeClaimed =>
       status == OrderStatuses.pending && (riderId == null || riderId!.isEmpty);
 
@@ -188,6 +245,7 @@ class Order {
       deliveryFee: deliveryFee,
       total: total,
       paymentMethod: paymentMethod,
+      paymentStatus: paymentStatus,
       deliveryAddress: deliveryAddress,
       billingAddress: billingAddress,
       distanceKm: distanceKm,
@@ -207,6 +265,7 @@ class Order {
       deliveredAt: deliveredAt ?? this.deliveredAt,
       cancelledAt: cancelledAt ?? this.cancelledAt,
       createdAt: createdAt,
+      isSummary: isSummary,
     );
   }
 
@@ -218,6 +277,7 @@ class Order {
       'deliveryFee': deliveryFee,
       'total': total,
       'paymentMethod': paymentMethod,
+      'paymentStatus': effectivePaymentStatus,
       'deliveryAddress': deliveryAddress,
       'billingAddress': billingAddress,
       'distanceKm': distanceKm,
@@ -238,49 +298,50 @@ class Order {
     };
   }
 
+  /// Sanitized projection written to `orderPool/{orderId}`. This must never
+  /// include customer identity, phone, addresses, coordinates or items.
+  Map<String, dynamic> toPoolMap() {
+    return {
+      'trackingId': trackingId,
+      'status': OrderStatuses.pending,
+      'deliveryFee': deliveryFee,
+      'total': total,
+      'distanceKm': distanceKm,
+      'lineCount': lineCount,
+    };
+  }
+
   factory Order.fromMap(String id, Map<String, dynamic> map) {
-    final itemValues = map['items'] as List<dynamic>? ?? <dynamic>[];
-    final attemptValues =
-        map['deliveryAttempts'] as List<dynamic>? ?? <dynamic>[];
+    final paymentMethod = _string(map['paymentMethod']);
+    final rawPaymentStatus = map['paymentStatus'];
     return Order(
       id: id,
-      uid: map['uid'] as String? ?? '',
-      items: itemValues
-          .map(
-            (item) => OrderItem.fromMap(
-              Map<String, dynamic>.from(item as Map<dynamic, dynamic>),
-            ),
-          )
-          .toList(),
-      subtotal: (map['subtotal'] as num?)?.toDouble() ?? 0,
-      deliveryFee: (map['deliveryFee'] as num?)?.toDouble() ?? 0,
-      total: (map['total'] as num?)?.toDouble() ?? 0,
-      paymentMethod: map['paymentMethod'] as String? ?? '',
-      deliveryAddress: map['deliveryAddress'] as String? ?? '',
-      billingAddress: map['billingAddress'] as String? ?? '',
-      distanceKm: (map['distanceKm'] as num?)?.toDouble() ?? 0,
-      trackingId: map['trackingId'] as String? ?? '',
-      customerName: map['customerName'] as String? ?? '',
-      customerPhone: map['customerPhone'] as String? ?? '',
-      deliveryLat: (map['deliveryLat'] as num?)?.toDouble() ?? 0,
-      deliveryLng: (map['deliveryLng'] as num?)?.toDouble() ?? 0,
-      totalWeightKg: (map['totalWeightKg'] as num?)?.toDouble() ?? 0,
-      lineCount: (map['lineCount'] as num?)?.toInt() ?? 0,
-      status: map['status'] as String? ?? OrderStatuses.pending,
-      riderId: map['riderId'] as String?,
-      riderName: map['riderName'] as String?,
-      deliveryAttempts: attemptValues
-          .map(
-            (attempt) => DeliveryAttempt.fromMap(
-              Map<String, dynamic>.from(attempt as Map<dynamic, dynamic>),
-            ),
-          )
-          .toList(),
-      blockedRiderIds:
-          (map['blockedRiderIds'] as List<dynamic>?)
-              ?.map((value) => value.toString())
-              .toList() ??
-          const <String>[],
+      uid: _string(map['uid']),
+      items: _mapList(map['items']).map(OrderItem.fromMap).toList(),
+      subtotal: _double(map['subtotal']),
+      deliveryFee: _double(map['deliveryFee']),
+      total: _double(map['total']),
+      paymentMethod: paymentMethod,
+      paymentStatus: rawPaymentStatus is String && rawPaymentStatus.isNotEmpty
+          ? rawPaymentStatus
+          : PaymentStatuses.forMethod(paymentMethod),
+      deliveryAddress: _string(map['deliveryAddress']),
+      billingAddress: _string(map['billingAddress']),
+      distanceKm: _double(map['distanceKm']),
+      trackingId: _string(map['trackingId']),
+      customerName: _string(map['customerName']),
+      customerPhone: _string(map['customerPhone']),
+      deliveryLat: _double(map['deliveryLat']),
+      deliveryLng: _double(map['deliveryLng']),
+      totalWeightKg: _double(map['totalWeightKg']),
+      lineCount: _int(map['lineCount']),
+      status: _string(map['status'], OrderStatuses.pending),
+      riderId: _nullableString(map['riderId']),
+      riderName: _nullableString(map['riderName']),
+      deliveryAttempts: _mapList(
+        map['deliveryAttempts'],
+      ).map(DeliveryAttempt.fromMap).toList(),
+      blockedRiderIds: _stringList(map['blockedRiderIds']),
       assignedAt: _date(map['assignedAt']),
       deliveredAt: _date(map['deliveredAt']),
       cancelledAt: _date(map['cancelledAt']),
@@ -288,7 +349,78 @@ class Order {
     );
   }
 
+  /// Parses a redacted rider-pool summary. Malformed values fall back safely.
+  factory Order.fromPoolMap(String id, Map<String, dynamic> map) {
+    final total = _double(map['total']);
+    final deliveryFee = _double(map['deliveryFee']);
+    final subtotal = total - deliveryFee;
+    return Order(
+      id: id,
+      uid: '',
+      items: const <OrderItem>[],
+      subtotal: subtotal < 0 ? 0 : subtotal,
+      deliveryFee: deliveryFee,
+      total: total,
+      paymentMethod: '',
+      paymentStatus: null,
+      deliveryAddress: '',
+      billingAddress: '',
+      distanceKm: _double(map['distanceKm']),
+      trackingId: _string(map['trackingId']),
+      lineCount: _int(map['lineCount']),
+      status: _string(map['status'], OrderStatuses.pending),
+      createdAt: _date(map['createdAt']),
+      isSummary: true,
+    );
+  }
+
+  static String _string(dynamic value, [String fallback = '']) {
+    return value is String ? value : fallback;
+  }
+
+  static String? _nullableString(dynamic value) {
+    return value is String && value.isNotEmpty ? value : null;
+  }
+
+  static double _double(dynamic value, [double fallback = 0]) {
+    return value is num && value.isFinite ? value.toDouble() : fallback;
+  }
+
+  static int _int(dynamic value, [int fallback = 0]) {
+    return value is num && value.isFinite ? value.toInt() : fallback;
+  }
+
+  static List<Map<String, dynamic>> _mapList(dynamic value) {
+    if (value is! List) {
+      return const <Map<String, dynamic>>[];
+    }
+    final maps = <Map<String, dynamic>>[];
+    for (final entry in value) {
+      if (entry is Map) {
+        try {
+          maps.add(Map<String, dynamic>.from(entry));
+        } catch (_) {
+          // Ignore malformed entries so one bad element cannot poison a stream.
+        }
+      }
+    }
+    return maps;
+  }
+
+  static List<String> _stringList(dynamic value) {
+    if (value is! List) {
+      return const <String>[];
+    }
+    return value.whereType<String>().toList(growable: false);
+  }
+
   static DateTime? _date(dynamic value) {
-    return value is Timestamp ? value.toDate() : null;
+    if (value is Timestamp) {
+      return value.toDate();
+    }
+    if (value is DateTime) {
+      return value;
+    }
+    return null;
   }
 }

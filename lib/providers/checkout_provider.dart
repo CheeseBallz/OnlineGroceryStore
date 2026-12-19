@@ -6,10 +6,12 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import '../config/app_config.dart';
 import '../models/cart_item.dart';
 import '../models/order.dart';
 import '../services/order_service.dart';
 import '../services/pricing_service.dart';
+import '../utils/validators.dart';
 
 /// Checkout form state and the order-placement workflow.
 class CheckoutProvider extends ChangeNotifier {
@@ -23,7 +25,7 @@ class CheckoutProvider extends ChangeNotifier {
 
   final OrderService _orderService;
   final PricingService _pricing;
-  final Random _random = Random();
+  late final Random _random = _createRandom();
 
   String? _uid;
   String _customerName = '';
@@ -38,6 +40,7 @@ class CheckoutProvider extends ChangeNotifier {
   bool _isPlacingOrder = false;
   String? _errorMessage;
   Order? _lastOrder;
+  String? _pendingTrackingId;
   bool _disposed = false;
 
   String get customerName => _customerName;
@@ -80,7 +83,7 @@ class CheckoutProvider extends ChangeNotifier {
 
   void setCustomer({required String name, required String phone}) {
     _customerName = name.trim();
-    _customerPhone = phone.trim();
+    _customerPhone = Validators.normalizeDigits(phone);
     _notify();
   }
 
@@ -155,7 +158,8 @@ class CheckoutProvider extends ChangeNotifier {
       _paymentMethod != null ||
       _isPlacingOrder ||
       _errorMessage != null ||
-      _lastOrder != null;
+      _lastOrder != null ||
+      _pendingTrackingId != null;
 
   /// Fresh checkout form. Safe to call from a post-frame callback.
   void reset() {
@@ -176,6 +180,7 @@ class CheckoutProvider extends ChangeNotifier {
     _isPlacingOrder = false;
     _errorMessage = null;
     _lastOrder = null;
+    _pendingTrackingId = null;
   }
 
   /// Builds an order, writes it once with a 15 s timeout, and returns it.
@@ -200,24 +205,23 @@ class CheckoutProvider extends ChangeNotifier {
       _notify();
       return null;
     }
-    if (_customerName.length < 2) {
+    if (Validators.name(_customerName) != null) {
       _errorMessage = 'Please add your full name before checkout.';
       _notify();
       return null;
     }
-    final digits = _customerPhone.replaceAll(RegExp(r'\D'), '');
-    if (digits.length < 10 || digits.length > 15) {
+    if (Validators.phone(_customerPhone) != null) {
       _errorMessage = 'Please add a valid phone number before checkout.';
       _notify();
       return null;
     }
-    if (_deliveryAddress.length < 5) {
+    if (Validators.address(_deliveryAddress) != null) {
       _errorMessage = 'Please choose a valid delivery location on the map.';
       _notify();
       return null;
     }
     final billing = billingAddressForOrder;
-    if (billing.length < 5) {
+    if (Validators.address(billing) != null) {
       _errorMessage = 'Please enter a valid billing address.';
       _notify();
       return null;
@@ -230,9 +234,24 @@ class CheckoutProvider extends ChangeNotifier {
       _notify();
       return null;
     }
+    if (distance > AppConfig.maxDeliveryRadiusKm) {
+      _errorMessage =
+          'This location is outside our '
+          '${AppConfig.maxDeliveryRadiusKm.toStringAsFixed(0)} km delivery area.';
+      _notify();
+      return null;
+    }
     final lat = _deliveryLat;
     final lng = _deliveryLng;
-    if (lat == null || lng == null) {
+    if (lat == null ||
+        lng == null ||
+        !lat.isFinite ||
+        !lng.isFinite ||
+        lat < -90 ||
+        lat > 90 ||
+        lng < -180 ||
+        lng > 180 ||
+        (lat == 0 && lng == 0)) {
       _errorMessage = 'Please choose your delivery location on the map.';
       _notify();
       return null;
@@ -269,12 +288,13 @@ class CheckoutProvider extends ChangeNotifier {
         deliveryFee: fee,
         total: PricingService.round2(subtotal + fee),
         paymentMethod: method!,
+        paymentStatus: PaymentStatuses.forMethod(method),
         deliveryAddress: _deliveryAddress,
         billingAddress: billing,
         distanceKm: distance,
-        trackingId: _generateTrackingId(),
+        trackingId: _ensureTrackingId(),
         customerName: _customerName,
-        customerPhone: _customerPhone,
+        customerPhone: Validators.normalizeDigits(_customerPhone),
         deliveryLat: lat,
         deliveryLng: lng,
         totalWeightKg: _pricing.totalWeightKg(items),
@@ -285,28 +305,54 @@ class CheckoutProvider extends ChangeNotifier {
 
       await _orderService.placeOrder(order: order, timeout: placeOrderTimeout);
 
-      if (_disposed || _uid != uid) {
-        _errorMessage = 'Your session changed before the order completed.';
-        return null;
+      // The write was committed. Return the order even if the provider was
+      // disposed or the session changed mid-flight so callers do not retry and
+      // duplicate a committed order.
+      if (!_disposed && _uid == uid) {
+        _lastOrder = order;
+        _pendingTrackingId = null;
       }
-
-      _lastOrder = order;
       return order;
     } on OrderFailure catch (failure) {
-      _errorMessage = failure.message;
+      if (!_disposed && _uid == uid) {
+        _errorMessage = failure.message;
+      }
       return null;
     } catch (_) {
-      _errorMessage = 'Could not place your order. Please try again.';
+      if (!_disposed && _uid == uid) {
+        _errorMessage = 'Could not place your order. Please try again.';
+      }
       return null;
     } finally {
-      _isPlacingOrder = false;
-      _notify();
+      if (!_disposed && _uid == uid) {
+        _isPlacingOrder = false;
+        _notify();
+      }
     }
   }
 
-  String _generateTrackingId() {
-    final digits = 1000 + _random.nextInt(9000);
-    return 'TRK$digits';
+  static Random _createRandom() {
+    try {
+      return Random.secure();
+    } catch (_) {
+      return Random();
+    }
+  }
+
+  /// Reuses the same tracking ID across retries of a pending checkout so a
+  /// timed-out commit cannot create a duplicate order.
+  String _ensureTrackingId() {
+    final existing = _pendingTrackingId;
+    if (existing != null) {
+      return existing;
+    }
+    final buffer = StringBuffer('TRK');
+    for (var i = 0; i < 3; i++) {
+      buffer.write(_random.nextInt(10000).toString().padLeft(4, '0'));
+    }
+    final trackingId = buffer.toString();
+    _pendingTrackingId = trackingId;
+    return trackingId;
   }
 
   void _notify() {

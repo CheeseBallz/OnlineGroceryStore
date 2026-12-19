@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
@@ -29,14 +32,42 @@ class AdminComplaintDetailScreen extends StatefulWidget {
 class _AdminComplaintDetailScreenState
     extends State<AdminComplaintDetailScreen> {
   bool _resolving = false;
+  late Complaint _complaint;
   late bool _resolved;
   DateTime? _resolvedAt;
+  StreamSubscription<Complaint?>? _complaintSubscription;
 
   @override
   void initState() {
     super.initState();
+    _complaint = widget.complaint;
     _resolved = widget.complaint.resolved;
     _resolvedAt = widget.complaint.resolvedAt;
+    _complaintSubscription = context
+        .read<ComplaintService>()
+        .watchComplaint(widget.complaint.id)
+        .listen(
+          (live) {
+            if (live == null || !mounted) {
+              return;
+            }
+            setState(() {
+              _complaint = live;
+              _resolved = live.resolved;
+              _resolvedAt = live.resolvedAt;
+            });
+          },
+          onError: (_) {
+            // Keep showing the snapshot passed from the list; the resolve
+            // action still surfaces any write failure to the admin.
+          },
+        );
+  }
+
+  @override
+  void dispose() {
+    _complaintSubscription?.cancel();
+    super.dispose();
   }
 
   Future<void> _markResolved() async {
@@ -60,8 +91,14 @@ class _AdminComplaintDetailScreenState
         const SnackBar(content: Text('Complaint marked resolved.')),
       );
     } on ComplaintFailure catch (failure) {
+      if (!mounted) {
+        return;
+      }
       messenger.showSnackBar(SnackBar(content: Text(failure.message)));
     } catch (_) {
+      if (!mounted) {
+        return;
+      }
       messenger.showSnackBar(
         const SnackBar(content: Text('Could not resolve this complaint.')),
       );
@@ -74,13 +111,55 @@ class _AdminComplaintDetailScreenState
     }
   }
 
+  Future<void> _copy(String value, String successMessage) async {
+    final text = value.trim();
+    if (text.isEmpty) {
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (!mounted) {
+        return;
+      }
+      messenger.showSnackBar(SnackBar(content: Text(successMessage)));
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      messenger.showSnackBar(const SnackBar(content: Text('Could not copy.')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final complaint = widget.complaint;
-    final number = widget.number;
+    final complaint = _complaint;
+    final code = complaint.displayCode(widget.number);
+    final customerUid = complaint.uid.trim();
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: GradientAppBar(title: 'Complaint #$number'),
+      appBar: GradientAppBar(
+        title: 'Complaint $code',
+        actions: [
+          IconButton(
+            tooltip: 'Copy ticket code',
+            onPressed: code.trim().isEmpty
+                ? null
+                : () => _copy(code, 'Ticket code copied.'),
+            icon: const Icon(
+              Icons.confirmation_number_outlined,
+              color: Colors.white,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Copy customer UID',
+            onPressed: customerUid.isEmpty
+                ? null
+                : () => _copy(customerUid, 'Customer UID copied.'),
+            icon: const Icon(Icons.person_outline_rounded, color: Colors.white),
+          ),
+        ],
+      ),
       body: SafeArea(
         top: false,
         child: ListView(
@@ -113,7 +192,7 @@ class _AdminComplaintDetailScreenState
                           borderRadius: BorderRadius.circular(14),
                         ),
                         child: Text(
-                          '#$number',
+                          code,
                           style: GoogleFonts.poppins(
                             fontSize: 14,
                             fontWeight: FontWeight.w700,
@@ -124,7 +203,7 @@ class _AdminComplaintDetailScreenState
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          'Complaint #$number',
+                          'Complaint $code',
                           style: GoogleFonts.poppins(
                             fontSize: 18,
                             fontWeight: FontWeight.w700,

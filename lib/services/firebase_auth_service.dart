@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
 import '../models/user_profile.dart';
+import '../utils/validators.dart';
 import 'auth_service.dart';
 
 /// Firebase implementation of [AuthService].
@@ -59,6 +60,14 @@ class FirebaseAuthService implements AuthService {
         'createdAt': FieldValue.serverTimestamp(),
       });
 
+      // Best-effort account verification email. Rules do not block sign-in on
+      // an unverified address so existing accounts stay usable.
+      try {
+        await createdUser.sendEmailVerification();
+      } catch (_) {
+        // Verification email delivery is best effort.
+      }
+
       return AuthUser(uid: createdUser.uid, email: createdUser.email);
     } on FirebaseAuthException catch (error) {
       throw _mapAuthException(error);
@@ -112,27 +121,36 @@ class FirebaseAuthService implements AuthService {
         );
       }
 
+      final cleanPhone = Validators.normalizeDigits(phone);
+      final cleanCnic = Validators.normalizeDigits(cnic);
       final batch = _firestore.batch();
       batch.set(_firestore.collection('users').doc(createdUser.uid), {
         'name': name.trim(),
         'email': email.trim(),
         'username': '',
-        'phone': phone.trim(),
+        'phone': cleanPhone,
         'createdAt': FieldValue.serverTimestamp(),
       });
       batch.set(_firestore.collection('riderRequests').doc(createdUser.uid), {
         'name': name.trim(),
         'email': email.trim(),
-        'phone': phone.trim(),
-        'cnic': cnic.trim(),
+        'phone': cleanPhone,
+        'cnic': cleanCnic,
         'licenseNumber': licenseNumber.trim(),
         'vehicleNumber': vehicleNumber.trim(),
         'status': 'pending',
         'active': true,
+        'isOnline': false,
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
       await batch.commit();
+
+      try {
+        await createdUser.sendEmailVerification();
+      } catch (_) {
+        // Verification email delivery is best effort.
+      }
 
       return AuthUser(uid: createdUser.uid, email: createdUser.email);
     } on FirebaseAuthException catch (error) {
@@ -245,9 +263,14 @@ class FirebaseAuthService implements AuthService {
 
   @override
   Future<void> updatePhone({required String uid, required String phone}) async {
+    final digits = Validators.normalizeDigits(phone);
+    final validationError = Validators.phone(digits);
+    if (validationError != null) {
+      throw AuthFailure('invalid-phone', validationError);
+    }
     try {
       await _firestore.collection('users').doc(uid).set({
-        'phone': phone.trim(),
+        'phone': digits,
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
     } on FirebaseException {
@@ -263,9 +286,14 @@ class FirebaseAuthService implements AuthService {
     required String uid,
     required String address,
   }) async {
+    final cleanAddress = address.trim();
+    final validationError = Validators.address(cleanAddress);
+    if (validationError != null) {
+      throw AuthFailure('invalid-address', validationError);
+    }
     try {
       await _firestore.collection('users').doc(uid).set({
-        'address': address.trim(),
+        'address': cleanAddress,
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
     } on FirebaseException {

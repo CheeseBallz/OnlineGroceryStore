@@ -7,7 +7,6 @@ import '../../models/product.dart';
 import '../../providers/cart_provider.dart';
 import '../../providers/catalog_provider.dart';
 import '../../theme/app_colors.dart';
-import '../../theme/category_style.dart';
 import '../../theme/layout_metrics.dart';
 import '../../widgets/floating_cart_bar.dart';
 import '../../widgets/product_card.dart';
@@ -203,7 +202,7 @@ class _ShopTabState extends State<ShopTab> {
           Positioned(
             left: 16,
             right: 16,
-            bottom: customerNavInset(context) + 12,
+            bottom: customerFloatingContentInset(context),
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 240),
               transitionBuilder: (child, animation) {
@@ -482,7 +481,6 @@ class _CategoryChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = label == 'All' ? null : categoryStyleFor(label);
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -511,15 +509,14 @@ class _CategoryChip extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (label == 'All')
+              if (label == 'All') ...[
                 Icon(
                   Icons.grid_view_rounded,
                   size: 14,
                   color: selected ? Colors.white : AppColors.forest,
-                )
-              else
-                Text(style!.emoji, style: const TextStyle(fontSize: 13)),
-              const SizedBox(width: 5),
+                ),
+                const SizedBox(width: 5),
+              ],
               Text(
                 label,
                 style: GoogleFonts.inter(

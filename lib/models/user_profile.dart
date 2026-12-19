@@ -24,14 +24,13 @@ class UserProfile {
   final DateTime? createdAt;
 
   factory UserProfile.fromMap(Map<String, dynamic> map) {
-    final createdAtValue = map['createdAt'];
     return UserProfile(
-      name: map['name'] as String? ?? '',
-      email: map['email'] as String? ?? '',
-      username: map['username'] as String? ?? '',
-      phone: map['phone'] as String? ?? '',
-      address: map['address'] as String? ?? '',
-      createdAt: createdAtValue is Timestamp ? createdAtValue.toDate() : null,
+      name: _string(map['name']),
+      email: _string(map['email']),
+      username: _string(map['username']),
+      phone: _string(map['phone']),
+      address: _string(map['address']),
+      createdAt: _date(map['createdAt']),
     );
   }
 
@@ -43,5 +42,19 @@ class UserProfile {
       'phone': phone,
       'address': address,
     };
+  }
+
+  static String _string(dynamic value) {
+    return value is String ? value : '';
+  }
+
+  static DateTime? _date(dynamic value) {
+    if (value is Timestamp) {
+      return value.toDate();
+    }
+    if (value is DateTime) {
+      return value;
+    }
+    return null;
   }
 }

@@ -121,6 +121,27 @@ void main() {
     expect(fakeAuth.signOutCalls, 1);
     expect(provider.errorMessage, isNull);
   });
+
+  test('profile updates validate and normalize phone and address', () async {
+    fakeAuth.failSignIn = false;
+    expect(await auth.login('student@example.com', 'correct-password'), isTrue);
+
+    expect(await auth.updatePhone('0300-1234567'), isTrue);
+    expect(fakeAuth.updatedPhone, '03001234567');
+    expect(auth.errorMessage, isNull);
+
+    expect(await auth.updatePhone('12345'), isFalse);
+    expect(auth.errorMessage, contains('11 digits'));
+    expect(fakeAuth.updatedPhone, '03001234567');
+
+    expect(await auth.updateAddress('  House 12, Street 3  '), isTrue);
+    expect(fakeAuth.updatedAddress, 'House 12, Street 3');
+    expect(auth.errorMessage, isNull);
+
+    expect(await auth.updateAddress('abc'), isFalse);
+    expect(auth.errorMessage, contains('at least 5'));
+    expect(fakeAuth.updatedAddress, 'House 12, Street 3');
+  });
 }
 
 class FakeAuthService extends AuthService {
@@ -133,6 +154,8 @@ class FakeAuthService extends AuthService {
   bool failPasswordReset = false;
   int signInCalls = 0;
   int signOutCalls = 0;
+  String? updatedPhone;
+  String? updatedAddress;
 
   @override
   Stream<AuthUser?> get authStateChanges => _controller.stream;
@@ -196,6 +219,19 @@ class FakeAuthService extends AuthService {
 
   @override
   Future<UserProfile?> fetchProfile(String uid) async => null;
+
+  @override
+  Future<void> updatePhone({required String uid, required String phone}) async {
+    updatedPhone = phone;
+  }
+
+  @override
+  Future<void> updateAddress({
+    required String uid,
+    required String address,
+  }) async {
+    updatedAddress = address;
+  }
 
   void dispose() {
     _controller.close();

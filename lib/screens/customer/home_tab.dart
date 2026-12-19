@@ -21,6 +21,9 @@ import '../../widgets/skeletons.dart';
 import '../../widgets/state_views.dart';
 import '../../widgets/tracking_sheet.dart';
 
+/// Height of the pinned compact delivery bar below the status bar.
+const double _kHomeStickyBarHeight = 64;
+
 /// Customer home: gradient delivery header, search, live order, promo banner,
 /// category shortcuts and a product grid.
 class HomeTab extends StatefulWidget {
@@ -48,19 +51,20 @@ class HomeTab extends StatefulWidget {
 }
 
 class _HomeTabState extends State<HomeTab> with SingleTickerProviderStateMixin {
-  static const double _revealFeather = 0.18;
-
-  late final AnimationController _revealController;
-  bool _revealActive = false;
+  late final AnimationController _introController;
+  final GlobalKey _headerMeasureKey = GlobalKey();
+  bool _introStarted = false;
+  bool _showStickyHeader = false;
+  double _headerHeight = 0;
   String? _uid;
   Stream<List<Order>>? _ordersStream;
 
   @override
   void initState() {
     super.initState();
-    _revealController = AnimationController(
+    _introController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 700),
+      duration: const Duration(milliseconds: 860),
       value: 1,
     );
   }
@@ -69,25 +73,30 @@ class _HomeTabState extends State<HomeTab> with SingleTickerProviderStateMixin {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final active = TickerMode.valuesOf(context).enabled;
-    if (active && !_revealActive) {
-      _playReveal();
-    } else if (prefersReducedMotion(context) && _revealController.value < 1) {
-      _revealController.value = 1;
-    }
-    _revealActive = active;
-  }
-
-  void _playReveal() {
-    if (prefersReducedMotion(context)) {
-      _revealController.value = 1;
+    final reduceMotion = prefersReducedMotion(context);
+    if (!active) {
+      if (reduceMotion && _introController.value < 1) {
+        _introController.value = 1;
+      }
       return;
     }
-    _revealController.forward(from: 0);
+    if (!_introStarted) {
+      _introStarted = true;
+      if (reduceMotion) {
+        _introController.value = 1;
+      } else {
+        _introController.forward(from: 0);
+      }
+      return;
+    }
+    if (reduceMotion && _introController.value < 1) {
+      _introController.value = 1;
+    }
   }
 
   @override
   void dispose() {
-    _revealController.dispose();
+    _introController.dispose();
     super.dispose();
   }
 
@@ -102,6 +111,37 @@ class _HomeTabState extends State<HomeTab> with SingleTickerProviderStateMixin {
       }
     }
     return null;
+  }
+
+  void _measureHeaderHeight() {
+    if (!mounted) {
+      return;
+    }
+    final box =
+        _headerMeasureKey.currentContext?.findRenderObject() as RenderBox?;
+    final height = box?.size.height ?? 0;
+    if (height <= 0 || (height - _headerHeight).abs() < 0.5) {
+      return;
+    }
+    setState(() => _headerHeight = height);
+  }
+
+  bool _handleHomeScroll(ScrollNotification notification) {
+    if (notification.depth != 0 ||
+        notification.metrics.axis != Axis.vertical ||
+        _headerHeight <= 0) {
+      return false;
+    }
+    final compactHeight =
+        MediaQuery.paddingOf(context).top + _kHomeStickyBarHeight;
+    final threshold = _headerHeight > compactHeight
+        ? _headerHeight - compactHeight
+        : 0.0;
+    final shouldShow = notification.metrics.pixels > threshold;
+    if (shouldShow != _showStickyHeader) {
+      setState(() => _showStickyHeader = shouldShow);
+    }
+    return false;
   }
 
   @override
@@ -142,127 +182,185 @@ class _HomeTabState extends State<HomeTab> with SingleTickerProviderStateMixin {
       }
     }
     final previewProducts = products.take(6).toList();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measureHeaderHeight());
 
-    return AnimatedBuilder(
-      key: const ValueKey('home-reveal'),
-      animation: _revealController,
-      builder: (context, child) {
-        if (_revealController.value >= 1) {
-          return child!;
-        }
-        return ShaderMask(
-          key: const ValueKey('home-reveal-mask'),
-          blendMode: BlendMode.dstIn,
-          shaderCallback: _revealShader,
-          child: child,
-        );
-      },
-      child: ColoredBox(
-        color: AppColors.background,
-        child: CustomScrollView(
-          physics: const BouncingScrollPhysics(),
-          slivers: [
-            SliverToBoxAdapter(
-              child: _HomeHeader(
-                profile: widget.profile,
-                profileLoading: widget.profileLoading,
-                hasActiveOrder: activeOrder != null,
-                onSearchTap: widget.onSearchTap,
-                onOpenOrders: widget.onOpenOrders,
-                onOpenProfile: widget.onOpenProfile,
-              ),
-            ),
-            if (activeOrder != null)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                  child: _LiveOrderCard(
-                    order: activeOrder,
-                    onTap: () => showOrderTrackingSheet(context, activeOrder),
+    return ColoredBox(
+      color: AppColors.background,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _handleHomeScroll,
+        child: Stack(
+          children: [
+            CustomScrollView(
+              key: const ValueKey('home-scroll'),
+              physics: const BouncingScrollPhysics(),
+              slivers: [
+                SliverToBoxAdapter(
+                  child: MotionReveal(
+                    key: const ValueKey('home-motion-header'),
+                    animation: _introController,
+                    end: 0.26,
+                    offset: const Offset(0, 16),
+                    child: _HomeHeader(
+                      key: _headerMeasureKey,
+                      profile: widget.profile,
+                      profileLoading: widget.profileLoading,
+                      hasActiveOrder: activeOrder != null,
+                      onSearchTap: widget.onSearchTap,
+                      onOpenOrders: widget.onOpenOrders,
+                      onOpenProfile: widget.onOpenProfile,
+                    ),
                   ),
                 ),
-              ),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  activeOrder != null ? 12 : 16,
-                  16,
-                  0,
-                ),
-                child: _PromoBanner(onTap: widget.onOpenShop),
-              ),
-            ),
-            if (categories.isNotEmpty) ...[
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 22, 16, 10),
-                sliver: SliverToBoxAdapter(
-                  child: SectionHeader(
-                    title: 'Shop by category',
-                    actionLabel: 'See all',
-                    onAction: widget.onOpenShop,
+                if (activeOrder != null)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                      child: MotionReveal(
+                        key: const ValueKey('home-motion-live-order'),
+                        animation: _introController,
+                        start: 0.08,
+                        end: 0.38,
+                        offset: const Offset(0, 22),
+                        scaleFrom: 0.98,
+                        child: _LiveOrderCard(
+                          order: activeOrder,
+                          onTap: () =>
+                              showOrderTrackingSheet(context, activeOrder),
+                        ),
+                      ),
+                    ),
+                  ),
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      activeOrder != null ? 12 : 16,
+                      16,
+                      0,
+                    ),
+                    child: MotionReveal(
+                      key: const ValueKey('home-motion-promo'),
+                      animation: _introController,
+                      start: 0.14,
+                      end: 0.44,
+                      offset: const Offset(0, 22),
+                      scaleFrom: 0.98,
+                      child: _PromoBanner(onTap: widget.onOpenShop),
+                    ),
                   ),
                 ),
-              ),
-              SliverToBoxAdapter(
-                child: SizedBox(
-                  height: 92,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    itemCount: categories.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 10),
-                    itemBuilder: (context, index) {
-                      final category = categories[index];
-                      return _CategoryTile(
-                        category: category,
-                        onTap: () => widget.onOpenCategory(category),
-                      );
-                    },
+                if (categories.isNotEmpty) ...[
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 22, 16, 10),
+                    sliver: SliverToBoxAdapter(
+                      child: MotionReveal(
+                        key: const ValueKey('home-motion-categories-header'),
+                        animation: _introController,
+                        start: 0.24,
+                        end: 0.50,
+                        offset: const Offset(0, 16),
+                        child: SectionHeader(
+                          title: 'Shop by category',
+                          actionLabel: 'See all',
+                          onAction: widget.onOpenShop,
+                        ),
+                      ),
+                    ),
+                  ),
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: 92,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        itemCount: categories.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 10),
+                        itemBuilder: (context, index) {
+                          final category = categories[index];
+                          final step = index > 4 ? 4 : index;
+                          final start = 0.30 + step * 0.02;
+                          return MotionReveal(
+                            key: ValueKey('home-motion-category-$index'),
+                            animation: _introController,
+                            start: start,
+                            end: start + 0.28,
+                            offset: const Offset(0, 10),
+                            scaleFrom: 0.98,
+                            curve: Curves.easeOutBack,
+                            child: _CategoryTile(
+                              category: category,
+                              onTap: () => widget.onOpenCategory(category),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ],
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 22, 16, 12),
+                  sliver: SliverToBoxAdapter(
+                    child: MotionReveal(
+                      key: const ValueKey('home-motion-fresh-header'),
+                      animation: _introController,
+                      start: 0.40,
+                      end: 0.66,
+                      offset: const Offset(0, 16),
+                      child: SectionHeader(
+                        title: 'Fresh picks',
+                        actionLabel: 'See all',
+                        onAction: widget.onOpenShop,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ],
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 22, 16, 12),
-              sliver: SliverToBoxAdapter(
-                child: SectionHeader(
-                  title: 'Fresh picks',
-                  actionLabel: 'See all',
-                  onAction: widget.onOpenShop,
+                ..._buildProductSlivers(context, catalog, previewProducts),
+                SliverToBoxAdapter(
+                  child: SizedBox(height: customerNavInset(context) + 24),
+                ),
+              ],
+            ),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                ignoring: !_showStickyHeader,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 300),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, animation) {
+                    return FadeTransition(
+                      opacity: animation,
+                      child: SlideTransition(
+                        position: Tween<Offset>(
+                          begin: const Offset(0, -1.05),
+                          end: Offset.zero,
+                        ).animate(animation),
+                        child: child,
+                      ),
+                    );
+                  },
+                  child: _showStickyHeader
+                      ? _HomeStickyHeader(
+                          key: const ValueKey('home-sticky-header'),
+                          profile: widget.profile,
+                          profileLoading: widget.profileLoading,
+                          hasActiveOrder: activeOrder != null,
+                          onOpenOrders: widget.onOpenOrders,
+                          onOpenProfile: widget.onOpenProfile,
+                        )
+                      : const SizedBox.shrink(
+                          key: ValueKey('home-sticky-header-empty'),
+                        ),
                 ),
               ),
-            ),
-            ..._buildProductSlivers(context, catalog, previewProducts),
-            SliverToBoxAdapter(
-              child: SizedBox(height: customerNavInset(context) + 24),
             ),
           ],
         ),
       ),
     );
-  }
-
-  Shader _revealShader(Rect bounds) {
-    final t = _revealController.value.clamp(0.0, 1.0);
-    if (t <= 0) {
-      return const LinearGradient(
-        colors: [Colors.transparent, Colors.transparent],
-      ).createShader(bounds);
-    }
-    if (t >= 1) {
-      return const LinearGradient(colors: [Colors.white, Colors.white])
-          .createShader(bounds);
-    }
-    final front = -_revealFeather + (1 + _revealFeather * 2) * t;
-    final start = (front - _revealFeather).clamp(0.0, 1.0);
-    final end = (front + _revealFeather).clamp(0.0, 1.0);
-    return LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: const [Colors.white, Colors.transparent],
-      stops: [start, end],
-    ).createShader(bounds);
   }
 
   List<Widget> _buildProductSlivers(
@@ -271,11 +369,14 @@ class _HomeTabState extends State<HomeTab> with SingleTickerProviderStateMixin {
     List<Product> previewProducts,
   ) {
     if (catalog.isLoading && catalog.products.isEmpty) {
-      return const [
+      return [
         SliverToBoxAdapter(
-          child: ProductGridSkeleton(
-            itemCount: 4,
-            padding: EdgeInsets.symmetric(horizontal: 16),
+          child: _HomeProductStateReveal(
+            animation: _introController,
+            child: const ProductGridSkeleton(
+              itemCount: 4,
+              padding: EdgeInsets.symmetric(horizontal: 16),
+            ),
           ),
         ),
       ];
@@ -283,25 +384,31 @@ class _HomeTabState extends State<HomeTab> with SingleTickerProviderStateMixin {
     if (catalog.errorMessage != null && catalog.products.isEmpty) {
       return [
         SliverToBoxAdapter(
-          child: SizedBox(
-            height: 300,
-            child: AppErrorState(
-              message: catalog.errorMessage!,
-              onRetry: () => context.read<CatalogProvider>().refresh(),
+          child: _HomeProductStateReveal(
+            animation: _introController,
+            child: SizedBox(
+              height: 300,
+              child: AppErrorState(
+                message: catalog.errorMessage!,
+                onRetry: () => context.read<CatalogProvider>().refresh(),
+              ),
             ),
           ),
         ),
       ];
     }
     if (previewProducts.isEmpty) {
-      return const [
+      return [
         SliverToBoxAdapter(
-          child: SizedBox(
-            height: 280,
-            child: AppEmptyState(
-              emoji: '🥕',
-              title: 'No products yet',
-              message: 'The shelves are being stocked. Check back soon.',
+          child: _HomeProductStateReveal(
+            animation: _introController,
+            child: const SizedBox(
+              height: 280,
+              child: AppEmptyState(
+                emoji: '🥕',
+                title: 'No products yet',
+                message: 'The shelves are being stocked. Check back soon.',
+              ),
             ),
           ),
         ),
@@ -317,18 +424,49 @@ class _HomeTabState extends State<HomeTab> with SingleTickerProviderStateMixin {
             crossAxisSpacing: 14,
             childAspectRatio: 0.72,
           ),
-          delegate: SliverChildBuilderDelegate(
-            (context, index) => ProductCard(product: previewProducts[index]),
-            childCount: previewProducts.length,
-          ),
+          delegate: SliverChildBuilderDelegate((context, index) {
+            final step = index > 5 ? 5 : index;
+            final start = 0.46 + step * 0.035;
+            return MotionReveal(
+              key: ValueKey('home-motion-product-$index'),
+              animation: _introController,
+              start: start,
+              end: start + 0.30,
+              offset: const Offset(0, 20),
+              scaleFrom: 0.98,
+              curve: Curves.easeOutBack,
+              child: ProductCard(product: previewProducts[index]),
+            );
+          }, childCount: previewProducts.length),
         ),
       ),
     ];
   }
 }
 
+class _HomeProductStateReveal extends StatelessWidget {
+  const _HomeProductStateReveal({required this.animation, required this.child});
+
+  final Animation<double> animation;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return MotionReveal(
+      key: const ValueKey('home-motion-products-state'),
+      animation: animation,
+      start: 0.46,
+      end: 0.76,
+      offset: const Offset(0, 20),
+      scaleFrom: 0.985,
+      child: child,
+    );
+  }
+}
+
 class _HomeHeader extends StatelessWidget {
   const _HomeHeader({
+    super.key,
     required this.profile,
     required this.profileLoading,
     required this.hasActiveOrder,
@@ -350,17 +488,6 @@ class _HomeHeader extends StatelessWidget {
       return null;
     }
     return name.split(RegExp(r'\s+')).first;
-  }
-
-  String get _addressText {
-    final address = profile?.address.trim() ?? '';
-    if (address.isNotEmpty) {
-      return address;
-    }
-    if (profileLoading && profile == null) {
-      return 'Loading your address...';
-    }
-    return 'Set your delivery address';
   }
 
   @override
@@ -388,74 +515,12 @@ class _HomeHeader extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: InkWell(
-                        onTap: onOpenProfile,
-                        borderRadius: BorderRadius.circular(16),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 38,
-                                height: 38,
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.14),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(
-                                  Icons.location_on_rounded,
-                                  color: AppColors.limeBright,
-                                  size: 20,
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Deliver to',
-                                      style: GoogleFonts.inter(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w500,
-                                        color: Colors.white.withValues(
-                                          alpha: 0.78,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 1),
-                                    Text(
-                                      _addressText,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: GoogleFonts.poppins(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const Icon(
-                                Icons.keyboard_arrow_down_rounded,
-                                color: Colors.white70,
-                                size: 20,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    _BellButton(
-                      hasActiveOrder: hasActiveOrder,
-                      onTap: onOpenOrders,
-                    ),
-                  ],
+                _HomeDeliveryRow(
+                  profile: profile,
+                  profileLoading: profileLoading,
+                  hasActiveOrder: hasActiveOrder,
+                  onOpenProfile: onOpenProfile,
+                  onOpenOrders: onOpenOrders,
                 ),
                 const SizedBox(height: 16),
                 Text(
@@ -513,6 +578,154 @@ class _HomeHeader extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HomeDeliveryRow extends StatelessWidget {
+  const _HomeDeliveryRow({
+    required this.profile,
+    required this.profileLoading,
+    required this.hasActiveOrder,
+    required this.onOpenProfile,
+    required this.onOpenOrders,
+  });
+
+  final UserProfile? profile;
+  final bool profileLoading;
+  final bool hasActiveOrder;
+  final VoidCallback onOpenProfile;
+  final VoidCallback onOpenOrders;
+
+  String get _addressText {
+    final address = profile?.address.trim() ?? '';
+    if (address.isNotEmpty) {
+      return address;
+    }
+    if (profileLoading && profile == null) {
+      return 'Loading your address...';
+    }
+    return 'Set your delivery address';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: InkWell(
+            onTap: onOpenProfile,
+            borderRadius: BorderRadius.circular(16),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.14),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.location_on_rounded,
+                      color: AppColors.limeBright,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Deliver to',
+                          style: GoogleFonts.inter(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: Colors.white.withValues(alpha: 0.78),
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          _addressText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.poppins(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    color: Colors.white70,
+                    size: 20,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        _BellButton(hasActiveOrder: hasActiveOrder, onTap: onOpenOrders),
+      ],
+    );
+  }
+}
+
+class _HomeStickyHeader extends StatelessWidget {
+  const _HomeStickyHeader({
+    super.key,
+    required this.profile,
+    required this.profileLoading,
+    required this.hasActiveOrder,
+    required this.onOpenOrders,
+    required this.onOpenProfile,
+  });
+
+  final UserProfile? profile;
+  final bool profileLoading;
+  final bool hasActiveOrder;
+  final VoidCallback onOpenOrders;
+  final VoidCallback onOpenProfile;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light.copyWith(
+        statusBarColor: Colors.transparent,
+      ),
+      child: Container(
+        width: double.infinity,
+        decoration: const BoxDecoration(
+          gradient: AppColors.headerGradient,
+          borderRadius: BorderRadius.vertical(bottom: Radius.circular(24)),
+          boxShadow: [
+            BoxShadow(
+              color: Color(0x33206A2A),
+              blurRadius: 18,
+              offset: Offset(0, 8),
+            ),
+          ],
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 8, 18, 10),
+            child: _HomeDeliveryRow(
+              profile: profile,
+              profileLoading: profileLoading,
+              hasActiveOrder: hasActiveOrder,
+              onOpenProfile: onOpenProfile,
+              onOpenOrders: onOpenOrders,
             ),
           ),
         ),
@@ -842,7 +1055,14 @@ class _CategoryTile extends StatelessWidget {
                 ],
               ),
               alignment: Alignment.center,
-              child: Text(style.emoji, style: const TextStyle(fontSize: 27)),
+              child: Text(
+                style.initial,
+                style: GoogleFonts.poppins(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  color: style.foreground,
+                ),
+              ),
             ),
             const SizedBox(height: 6),
             Text(

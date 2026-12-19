@@ -24,6 +24,40 @@ class AuthGate extends StatelessWidget {
       return const LoginScreen();
     }
 
+    if (auth.accessError != null) {
+      return Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.cloud_off_outlined, size: 48),
+                  const SizedBox(height: 16),
+                  Text(
+                    auth.accessError!,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 20),
+                  ElevatedButton(
+                    onPressed: auth.refreshAccess,
+                    child: const Text('Retry'),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      auth.logout();
+                    },
+                    child: const Text('Sign out'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     final access = auth.access;
     if (access == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
