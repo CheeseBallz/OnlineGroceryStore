@@ -320,8 +320,8 @@ class _StaggeredAnalyticsListState extends State<_StaggeredAnalyticsList>
 
   late final AnimationController _controller;
   TabController? _tabController;
-  int? _lastTabIndex;
-  bool _playedOnce = false;
+  Animation<double>? _tabAnimation;
+  bool _playedForVisit = false;
 
   int get _totalDurationMs {
     final count = widget.children.length;
@@ -345,31 +345,35 @@ class _StaggeredAnalyticsListState extends State<_StaggeredAnalyticsList>
     super.didChangeDependencies();
     final controller = DefaultTabController.maybeOf(context);
     if (!identical(controller, _tabController)) {
-      _tabController?.removeListener(_handleTabChanged);
+      _tabAnimation?.removeListener(_handleTabProgress);
       _tabController = controller;
-      _tabController?.addListener(_handleTabChanged);
-      _lastTabIndex = controller?.index;
+      _tabAnimation = controller?.animation;
+      _tabAnimation?.addListener(_handleTabProgress);
     }
-    if (!_playedOnce) {
-      _playedOnce = true;
-      if (controller == null || controller.index == widget.tabIndex) {
+    if (controller == null) {
+      if (!_playedForVisit) {
+        _playedForVisit = true;
         _play(restart: true);
       }
+      return;
     }
+    _handleTabProgress();
   }
 
-  void _handleTabChanged() {
-    final controller = _tabController;
-    if (controller == null || !mounted) {
+  // Starts the stagger once the tab is mostly in view (avoids both a blank
+  // wait after swiping and finishing the animation mid-transition), and resets
+  // once the user leaves so revisiting any tab replays it cleanly.
+  void _handleTabProgress() {
+    final animation = _tabAnimation;
+    if (animation == null || !mounted) {
       return;
     }
-    final nextIndex = controller.index;
-    if (nextIndex == _lastTabIndex) {
-      return;
-    }
-    _lastTabIndex = nextIndex;
-    if (nextIndex == widget.tabIndex) {
+    final distance = (animation.value - widget.tabIndex).abs();
+    if (distance < 0.35 && !_playedForVisit) {
+      _playedForVisit = true;
       _play(restart: true);
+    } else if (distance > 0.85 && _playedForVisit) {
+      _playedForVisit = false;
     }
   }
 
@@ -381,7 +385,8 @@ class _StaggeredAnalyticsListState extends State<_StaggeredAnalyticsList>
       _controller.duration = newDuration;
     }
     final isVisibleTab =
-        _tabController == null || _tabController!.index == widget.tabIndex;
+        _tabAnimation == null ||
+        (_tabAnimation!.value - widget.tabIndex).abs() < 0.35;
     if (oldWidget.period != widget.period && isVisibleTab) {
       _play(restart: true);
     }
@@ -401,7 +406,7 @@ class _StaggeredAnalyticsListState extends State<_StaggeredAnalyticsList>
 
   @override
   void dispose() {
-    _tabController?.removeListener(_handleTabChanged);
+    _tabAnimation?.removeListener(_handleTabProgress);
     _controller.dispose();
     super.dispose();
   }
