@@ -37,15 +37,15 @@
 ### Admin
 
 - Monitor pending rider applications, unassigned orders, unresolved complaints, and active riders from live overview tiles.
-- Manage the catalog: add, edit, hide products, search, filter by visibility, and organize products into collapsible category groups.
+- Manage the catalog: add, edit, hide, or delete products (past orders retain saved snapshots, and empty categories disappear automatically), search, filter by visibility, and organize products into collapsible category groups.
 - Review rider applications, approve or reject riders, enable or disable accounts, and send password-reset emails.
-- Search, filter, assign, reassign, or cancel orders, with full order details and failed delivery attempts visible only to admins.
-- Resolve customer complaints and explore sales, delivery, and customer analytics across multiple date ranges.
+- Search, filter, assign, reassign, or cancel orders (only online approved riders can be assigned), with full order details and failed delivery attempts visible only to admins.
+- Resolve customer complaints (displayed with customer email) and explore sales, delivery, and customer analytics across multiple date ranges.
 
 ### Rider
 
 - Apply to become a rider from the login screen and start delivering after admin approval.
-- Control availability from the available orders screen or profile; offline riders clearly see that delivery requests are paused.
+- Control availability from the available orders screen or profile; offline riders clearly see that delivery requests are paused. Online/offline status is preserved across logout, and riders cannot switch offline while they have active assigned deliveries.
 - View available deliveries while online and claim orders atomically. Customer contact and address details unlock only after claiming.
 - Track assigned and completed deliveries with a compact daily, active-order, and average-time summary.
 - Mark deliveries as delivered or return an order with a reason, and view personal delivery statistics in the profile.
@@ -77,8 +77,8 @@ Delivery charges are calculated from the store location using road distance, tot
 - Role-based access is controlled through Firestore and a protected `roles/{uid}` collection. Admin accounts are provisioned manually, never through public signup.
 - Customers can access only their own profiles, orders, complaints, and device tokens.
 - Available-order summaries in `orderPool` contain no customer PII; contact and address details become available after a rider claims the order.
-- Order claims use a Firestore transaction so only the first eligible online rider succeeds. Riders must be approved, active, and online.
-- Security rules enforce server timestamps, allowed status transitions, delivery-fee calculations, and the 20 km delivery radius. No card details are collected or stored.
+- Order claims and admin assignments require riders to be approved, active, and online; claims use a Firestore transaction so only the first eligible rider succeeds.
+- Security rules enforce Cash on Delivery only, server timestamps, allowed status transitions, immutable delivery-attempt history on returns, delivery-fee calculations, and the 20 km delivery radius. No card details are collected or stored.
 
 ## Getting Started
 
@@ -124,15 +124,26 @@ flutter run --dart-define=ORS_API_KEY=<your-ors-key>
 
 Without an API key, the app automatically falls back to OSRM routing and Nominatim search.
 
-### 5. Optional push notifications
+### 5. Push notifications (two mechanisms)
 
-Order-accepted push notifications use the Cloud Function in `functions/`:
+Devices register FCM tokens under `users/{uid}/devices/{token}` after notification permission is granted. Because FCM itself is free but Firebase Cloud Functions require the **Blaze** plan, `functions/` supports two server-side sending mechanisms:
 
-```powershell
-firebase deploy --only functions
-```
+- **Option A — Cloud Function (Blaze plan):** `functions/index.js` defines `notifyCustomerOnOrderAssigned`, a Firestore `onDocumentUpdated` trigger on `orders/{orderId}` that automatically sends pushes when an order becomes `assigned` or changes rider. Deploy with:
+  ```powershell
+  firebase deploy --only functions
+  ```
+- **Option B — Standalone watcher (free Spark plan):** `functions/watch-orders.js` uses `firebase-admin` to listen to the `orders` collection in real time without Cloud Functions:
+  - Captures existing orders on startup so old orders never trigger duplicate notifications.
+  - Detects transitions to `assigned` (or rider reassignments) and sends high-priority FCM multicast pushes on the `grocery_orders` channel with the `ic_stat_notifications` icon (batched up to 500 tokens per request).
+  - Automatically deletes invalid or unregistered device tokens returned by FCM.
+  - Reads Firebase Admin credentials from `FIREBASE_SERVICE_ACCOUNT_JSON` (raw JSON env var), `GOOGLE_APPLICATION_CREDENTIALS` (file path env var), or `functions/service-account.json` (gitignored and excluded from deploys).
+  - Starts a built-in HTTP health endpoint (`/` and `/health`) when `PORT` is set, returning watcher readiness and tracked order count so it can run on free web-service hosts that require a bound port. Free-tier web services typically sleep when idle, so periodic pings to `/health` keep the listener awake.
+  - Run locally with:
+    ```powershell
+    npm --prefix functions run watch-orders
+    ```
 
-Deploying Cloud Functions requires the Firebase **Blaze** plan. In-app order tracking works without it.
+In-app order tracking works with or without either push sender running.
 
 ## Project Structure
 
@@ -145,7 +156,7 @@ lib/
 ├── widgets/      # Shared UI components and order details
 ├── theme/        # Colors, typography, and category styling
 └── utils/        # Validators, formatters, and cart helpers
-functions/        # FCM Cloud Function
+functions/        # FCM Cloud Function (index.js) and standalone watcher (watch-orders.js)
 test/             # Unit and widget tests
 firestore.rules   # Firestore security rules
 ```
@@ -166,7 +177,8 @@ The generated APK is written to `build/app/outputs/flutter-apk/app-release.apk`.
 - **Client-side cart and totals** — security rules validate the delivery-fee formula and distance limit, but catalog item prices are trusted from the client.
 - **In-memory cart** — cart contents and login cooldown reset when the app restarts.
 - **API key handling** — pass `ORS_API_KEY` at build time with `--dart-define`; never commit it to source control.
-- **Push notifications** — FCM order-accepted notifications require a deployed Cloud Function on the Blaze plan.
+- **Push notifications** — FCM delivery itself is free, but automatic order-accepted pushes require either the deployed Cloud Function (Blaze plan) or the standalone `functions/watch-orders.js` listener running with a service-account credential (never commit the key file).
+- **Web hosting** — `firebase.json` configures Firebase Hosting to serve `build/web` with SPA rewrites; local native notifications are skipped on web.
 
 <div align="center">
   <sub>Built with Flutter, Firebase, and OpenStreetMap.</sub>
