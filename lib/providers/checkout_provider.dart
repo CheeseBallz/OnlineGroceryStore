@@ -39,7 +39,6 @@ class CheckoutProvider extends ChangeNotifier {
   String? _paymentMethod;
   bool _isPlacingOrder = false;
   String? _errorMessage;
-  Order? _lastOrder;
   String? _pendingTrackingId;
   bool _disposed = false;
 
@@ -54,18 +53,9 @@ class CheckoutProvider extends ChangeNotifier {
   String? get paymentMethod => _paymentMethod;
   bool get isPlacingOrder => _isPlacingOrder;
   String? get errorMessage => _errorMessage;
-  Order? get lastOrder => _lastOrder;
 
   String get billingAddressForOrder =>
       _sameAsDelivery ? _deliveryAddress : _billingAddress;
-
-  double get distanceFee => _pricing.distanceFee(_distanceKm ?? 0);
-
-  double weightSurchargeFor(List<CartItem> items) =>
-      _pricing.weightSurcharge(_pricing.totalWeightKg(items));
-
-  double itemSurchargeFor(List<CartItem> items) =>
-      _pricing.itemSurcharge(items.length);
 
   double deliveryFeeFor(List<CartItem> items) {
     return _pricing.deliveryFee(
@@ -114,11 +104,6 @@ class CheckoutProvider extends ChangeNotifier {
     _notify();
   }
 
-  void setDistance(double value) {
-    _distanceKm = value;
-    _notify();
-  }
-
   void setPaymentMethod(String? method) {
     if (_paymentMethod == method) {
       return;
@@ -158,7 +143,6 @@ class CheckoutProvider extends ChangeNotifier {
       _paymentMethod != null ||
       _isPlacingOrder ||
       _errorMessage != null ||
-      _lastOrder != null ||
       _pendingTrackingId != null;
 
   /// Fresh checkout form. Safe to call from a post-frame callback.
@@ -179,7 +163,6 @@ class CheckoutProvider extends ChangeNotifier {
     _paymentMethod = null;
     _isPlacingOrder = false;
     _errorMessage = null;
-    _lastOrder = null;
     _pendingTrackingId = null;
   }
 
@@ -309,7 +292,6 @@ class CheckoutProvider extends ChangeNotifier {
       // disposed or the session changed mid-flight so callers do not retry and
       // duplicate a committed order.
       if (!_disposed && _uid == uid) {
-        _lastOrder = order;
         _pendingTrackingId = null;
       }
       return order;

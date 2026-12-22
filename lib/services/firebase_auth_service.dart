@@ -1,6 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
 
 import '../models/user_profile.dart';
 import '../utils/validators.dart';
@@ -19,9 +18,6 @@ class FirebaseAuthService implements AuthService {
   Stream<AuthUser?> get authStateChanges {
     return _auth.authStateChanges().map(_toAuthUser);
   }
-
-  @override
-  AuthUser? get currentUser => _toAuthUser(_auth.currentUser);
 
   AuthUser? _toAuthUser(User? user) {
     if (user == null) {

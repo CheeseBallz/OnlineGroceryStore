@@ -127,11 +127,4 @@ class UserAccess {
       active &&
       role == UserRole.user &&
       riderStatus == RiderApplicationStatus.rejected;
-
-  /// A normal customer who is not in the rider pipeline.
-  bool get isCustomer =>
-      active &&
-      role == UserRole.user &&
-      riderStatus != RiderApplicationStatus.pending &&
-      riderStatus != RiderApplicationStatus.rejected;
 }

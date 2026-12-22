@@ -142,39 +142,6 @@ class Validators {
     return null;
   }
 
-  static String? cardNumber(String? value) {
-    final text = value?.trim() ?? '';
-    if (text.isEmpty) {
-      return 'Card number is required.';
-    }
-    if (!RegExp(r'^\d{16}$').hasMatch(text)) {
-      return 'Card number must be exactly 16 digits.';
-    }
-    return null;
-  }
-
-  static String? cardPin(String? value) {
-    final text = value?.trim() ?? '';
-    if (text.isEmpty) {
-      return 'PIN is required.';
-    }
-    if (!RegExp(r'^\d{4}$').hasMatch(text)) {
-      return 'PIN must be exactly 4 digits.';
-    }
-    return null;
-  }
-
-  static String? cvv(String? value) {
-    final text = value?.trim() ?? '';
-    if (text.isEmpty) {
-      return 'CVV is required.';
-    }
-    if (!RegExp(r'^\d{3}$').hasMatch(text)) {
-      return 'CVV must be exactly 3 digits.';
-    }
-    return null;
-  }
-
   static String? address(String? value) {
     final text = value?.trim() ?? '';
     if (text.isEmpty) {
@@ -185,17 +152,6 @@ class Validators {
     }
     if (text.length > maxAddressLength) {
       return 'Address cannot exceed $maxAddressLength characters.';
-    }
-    return null;
-  }
-
-  static String? returnReason(String? value) {
-    final text = value?.trim() ?? '';
-    if (text.isEmpty) {
-      return 'Please enter a reason for returning this order.';
-    }
-    if (text.length > maxReasonLength) {
-      return 'Reason cannot exceed $maxReasonLength characters.';
     }
     return null;
   }
@@ -218,28 +174,6 @@ class Validators {
     }
     if (parsed > 100) {
       return 'Quantity cannot be more than 100.';
-    }
-    return null;
-  }
-
-  static double? parseQuantity(String? value) {
-    if (quantity(value) != null) {
-      return null;
-    }
-    return double.parse(value!.trim());
-  }
-
-  static String? distance(String? value) {
-    final text = value?.trim() ?? '';
-    if (text.isEmpty) {
-      return 'Distance is required.';
-    }
-    final parsed = double.tryParse(text);
-    if (parsed == null || !parsed.isFinite) {
-      return 'Enter a valid distance in kilometres.';
-    }
-    if (parsed <= 0) {
-      return 'Distance must be greater than 0 km.';
     }
     return null;
   }
@@ -275,16 +209,5 @@ class Validators {
           : '$label must be greater than 0.';
     }
     return null;
-  }
-
-  static double? parseDecimal(String? value) {
-    if (value == null || value.trim().isEmpty) {
-      return null;
-    }
-    final parsed = double.tryParse(value.trim());
-    if (parsed == null || !parsed.isFinite) {
-      return null;
-    }
-    return parsed;
   }
 }

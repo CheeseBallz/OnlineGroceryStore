@@ -11,7 +11,6 @@ class AppColors {
   static const Color forestDark = Color(0xFF16451C);
   static const Color forest = Color(0xFF1F5E24);
   static const Color leaf = Color(0xFF3E9B33);
-  static const Color fresh = Color(0xFF58B53A);
   static const Color lime = Color(0xFF9FD356);
   static const Color limeBright = Color(0xFFBDEB6C);
   static const Color mint = Color(0xFFE7F4DD);
@@ -28,7 +27,6 @@ class AppColors {
   static const Color charcoal = Color(0xFF1D241E);
   static const Color textSecondary = Color(0xFF6B7770);
   static const Color textHint = Color(0xFF98A29B);
-  static const Color textOnGreen = Color(0xFFFFFFFF);
 
   // Semantic
   static const Color success = Color(0xFF2E9E5B);

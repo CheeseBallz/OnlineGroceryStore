@@ -17,9 +17,6 @@ class RoleFailure implements Exception {
 
 /// Dependency inversion boundary for roles, rider applications and riders.
 abstract class RoleService {
-  /// Resolves the current role and rider-application state once.
-  Future<UserAccess> resolveAccess(String uid);
-
   /// Reads one rider application for the rejected-rider reapply flow.
   Future<RiderApplication?> fetchApplication(String uid);
 
@@ -64,21 +61,6 @@ class FirestoreRoleService implements RoleService {
       _firestore.collection('roles');
   CollectionReference<Map<String, dynamic>> get _requests =>
       _firestore.collection('riderRequests');
-
-  @override
-  Future<UserAccess> resolveAccess(String uid) async {
-    try {
-      final results = await Future.wait([
-        _roles.doc(uid).get(),
-        _requests.doc(uid).get(),
-      ]);
-      return _buildAccess(results[0], results[1]);
-    } on FirebaseException {
-      throw const RoleFailure(
-        'Could not load your account permissions. Check your connection.',
-      );
-    }
-  }
 
   @override
   Future<RiderApplication?> fetchApplication(String uid) async {

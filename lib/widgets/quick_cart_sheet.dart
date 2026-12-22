@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
+import '../app_routes.dart';
 import '../providers/cart_provider.dart';
 import '../theme/app_colors.dart';
 import '../utils/formatters.dart';
@@ -169,7 +170,8 @@ class QuickCartSheet extends StatelessWidget {
                   Expanded(
                     child: OutlinedButton(
                       onPressed:
-                          onOpenCart ?? () => _closeThen(context, '/cart'),
+                          onOpenCart ??
+                          () => _closeThen(context, AppRoutes.cart),
                       child: const Text('Open cart'),
                     ),
                   ),
@@ -181,7 +183,8 @@ class QuickCartSheet extends StatelessWidget {
                       height: 52,
                       icon: Icons.arrow_forward_rounded,
                       onPressed:
-                          onCheckout ?? () => _closeThen(context, '/checkout'),
+                          onCheckout ??
+                          () => _closeThen(context, AppRoutes.checkout),
                     ),
                   ),
                 ],

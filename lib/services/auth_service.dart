@@ -24,8 +24,6 @@ abstract class AuthService {
   /// Emits the current user once, then again whenever the session changes.
   Stream<AuthUser?> get authStateChanges;
 
-  AuthUser? get currentUser;
-
   Future<AuthUser> signUp({
     required String name,
     required String email,
@@ -47,9 +45,6 @@ abstract class AuthService {
   Future<UserProfile?> fetchProfile(String uid);
 
   /// Creates an Auth user, a customer profile and a pending rider application.
-  ///
-  /// Concrete test doubles may leave this unimplemented; only the rider signup
-  /// screen calls it.
   Future<AuthUser> signUpRider({
     required String name,
     required String email,
@@ -58,25 +53,15 @@ abstract class AuthService {
     required String cnic,
     required String licenseNumber,
     required String vehicleNumber,
-  }) {
-    throw UnimplementedError('Rider signup is not supported by this service.');
-  }
+  });
 
   /// Saves the customer phone number required before checkout.
-  Future<void> updatePhone({required String uid, required String phone}) {
-    throw UnimplementedError(
-      'Phone updates are not supported by this service.',
-    );
-  }
+  Future<void> updatePhone({required String uid, required String phone});
 
   /// Saves the customer delivery address shown on the home header.
-  Future<void> updateAddress({required String uid, required String address}) {
-    throw UnimplementedError(
-      'Address updates are not supported by this service.',
-    );
-  }
+  Future<void> updateAddress({required String uid, required String address});
 
   /// Best-effort session persistence hint. Web honours it (local vs session);
   /// native platforms keep Firebase sessions until sign-out.
-  Future<void> setKeepSignedIn(bool keep) async {}
+  Future<void> setKeepSignedIn(bool keep);
 }

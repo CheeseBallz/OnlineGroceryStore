@@ -15,57 +15,51 @@ class OrderFailure implements Exception {
 }
 
 /// Dependency inversion boundary for order placement and lifecycle actions.
-///
-/// New methods have safe defaults so older test doubles that only implement
-/// [placeOrder] keep compiling.
 abstract class OrderService {
   Future<void> placeOrder({
     required Order order,
     Duration timeout = const Duration(seconds: 15),
   });
 
-  Stream<List<Order>> watchCustomerOrders(String uid) =>
-      const Stream<List<Order>>.empty();
+  Stream<List<Order>> watchCustomerOrders(String uid);
 
   /// Sanitized pending-order summaries for riders. Never includes customer PII.
-  Stream<List<Order>> watchAvailableOrders() =>
-      const Stream<List<Order>>.empty();
+  Stream<List<Order>> watchAvailableOrders();
 
-  Stream<List<Order>> watchRiderOrders(String uid) =>
-      const Stream<List<Order>>.empty();
+  Stream<List<Order>> watchRiderOrders(String uid);
 
-  Stream<List<Order>> watchAllOrders() => const Stream<List<Order>>.empty();
+  Stream<List<Order>> watchAllOrders();
 
   /// Live single-order stream used by tracking/receipt and admin sheets.
-  Stream<Order?> watchOrder(String orderId) => const Stream<Order?>.empty();
+  Stream<Order?> watchOrder(String orderId);
 
   Future<void> claimOrder({
     required String orderId,
     required String riderId,
     required String riderName,
-  }) => throw UnimplementedError();
+  });
 
   Future<void> returnOrder({
     required String orderId,
     required String riderId,
     required String riderName,
     required String reason,
-  }) => throw UnimplementedError();
+  });
 
   Future<void> markDelivered({
     required String orderId,
     required String riderId,
-  }) => throw UnimplementedError();
+  });
 
   Future<void> adminAssignOrder({
     required String orderId,
     required String riderId,
     required String riderName,
-  }) => throw UnimplementedError();
+  });
 
-  Future<void> adminUnassignOrder(String orderId) => throw UnimplementedError();
+  Future<void> adminUnassignOrder(String orderId);
 
-  Future<void> adminCancelOrder(String orderId) => throw UnimplementedError();
+  Future<void> adminCancelOrder(String orderId);
 }
 
 /// Firestore implementation at `orders/{trackingId}` with a sanitized

@@ -15,9 +15,7 @@ class CartProvider extends ChangeNotifier {
   List<CartItem> get items => List<CartItem>.unmodifiable(_items);
   bool get isEmpty => _items.isEmpty;
   int get itemCount => _items.length;
-  int get lineCount => _items.length;
   double get subtotal => _pricing.subtotal(_items);
-  double get totalWeightKg => _pricing.totalWeightKg(_items);
 
   CartItem? itemFor(Product product) {
     for (final item in _items) {
@@ -47,7 +45,7 @@ class CartProvider extends ChangeNotifier {
     }
 
     // Enforce the two-decimal rule at the provider boundary too; screens
-    // validate it, but the cart is a public API used by tests and dialogs.
+    // validate it, but the cart is a public API used by screens and sheets.
     final rounded = double.parse(quantity.toStringAsFixed(2));
     if (rounded != quantity) {
       return false;

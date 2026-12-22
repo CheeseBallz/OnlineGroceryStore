@@ -18,8 +18,9 @@ enum NotificationPermissionState {
 /// Owns FCM token registration, the local foreground notification channel and
 /// permission state for the signed-in customer.
 ///
-/// All plugin calls are guarded so a missing platform channel (for example in
-/// unit tests) or a transient Firebase error never breaks app startup.
+/// All plugin calls are guarded so a missing platform channel (for example on
+/// an unsupported platform) or a transient Firebase error never breaks app
+/// startup.
 class NotificationService extends ChangeNotifier {
   NotificationService({
     FirebaseMessaging? messaging,
@@ -79,9 +80,6 @@ class NotificationService extends ChangeNotifier {
 
   /// Last known permission state. Listeners are notified when it changes.
   NotificationPermissionState get permission => _permission;
-
-  /// The FCM token currently stored under the active customer, if any.
-  String? get registeredToken => _registeredToken;
 
   /// True when permission is granted and a token was stored for this device.
   bool get hasRegisteredToken => _registeredToken != null;
@@ -160,7 +158,7 @@ class NotificationService extends ChangeNotifier {
         _handleRemoteOpen(initialMessage);
       }
     } catch (_) {
-      // Plugin unavailable (for example in widget tests).
+      // Plugin unavailable on this platform.
     }
   }
 
