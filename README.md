@@ -58,7 +58,6 @@
 | **Backend** | Firebase Authentication, Cloud Firestore, Cloud Functions (Node.js), Firebase Cloud Messaging |
 | **Maps & Routing** | `flutter_map`, OpenStreetMap, OpenRouteService, OSRM / Nominatim fallback, `geolocator` |
 | **Notifications** | Firebase Cloud Messaging, `flutter_local_notifications` |
-| **Testing** | `flutter_test`, `firebase_auth_mocks`, `fake_cloud_firestore` |
 
 ## Pricing & Delivery
 
@@ -157,15 +156,13 @@ lib/
 ├── theme/        # Colors, typography, and category styling
 └── utils/        # Validators, formatters, and cart helpers
 functions/        # FCM Cloud Function (index.js) and standalone watcher (watch-orders.js)
-test/             # Unit and widget tests
 firestore.rules   # Firestore security rules
 ```
 
-## Testing & Build
+## Analyze & Build
 
 ```powershell
 flutter analyze
-flutter test
 flutter build apk --release --target-platform android-arm64
 ```
 
